@@ -40,16 +40,11 @@ stages:
       eq(variables['Build.Reason'], 'PullRequest')
     )
 
-  variables:
-    - group: "Artifact Configurations"
-
   jobs:
     - job: Build
       displayName: "Build Inventory Data Application"
-
       workspace:
         clean: all
-
       steps:
         - checkout: self
           clean: true
@@ -85,7 +80,6 @@ stages:
       )
 
     variables:
-      - group: "Artifact Configurations"
       - group: "InventoryDataApplication Develop Configuration"
 
     jobs:
@@ -93,10 +87,8 @@ stages:
       - deployment: Deploy
         displayName: "Deploy"
         environment: "Develop"
-
         workspace:
           clean: all
-
         strategy:
           runOnce:
             deploy:
@@ -116,29 +108,6 @@ stages:
                     keyVaultName: "$(KeyVaultName)"
 
                     startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
-
-      - deployment: Version
-        displayName: "Version"
-        dependsOn: Deploy
-        condition: succeeded()
-        environment: "Develop"
-
-        workspace:
-          clean: all
-
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - template: /pipeline-templates/version.yml
-                  parameters:
-                    azureSubscription: "Inventory-Data-App-Dev"
-
-                    applicationName: "app-inventory-data-app-dev"
-
-                    keyVaultName: "$(KeyVaultName)"
-
-                    environmentName: "dev"
 
 # ============================================================
 # QA
@@ -156,7 +125,6 @@ stages:
       )
 
     variables:
-      - group: "Artifact Configurations"
       - group: "InventoryDataApplication QA Configuration"
 
     jobs:
@@ -164,10 +132,8 @@ stages:
       - deployment: Deploy
         displayName: "Deploy"
         environment: "QA"
-
         workspace:
           clean: all
-
         strategy:
           runOnce:
             deploy:
@@ -187,29 +153,6 @@ stages:
                     keyVaultName: "$(KeyVaultName)"
 
                     startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
-
-      - deployment: Version
-        displayName: "Version"
-        dependsOn: Deploy
-        condition: succeeded()
-        environment: "QA"
-
-        workspace:
-          clean: all
-
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - template: /pipeline-templates/version.yml
-                  parameters:
-                    azureSubscription: "Inventory-Data-App-QA"
-
-                    applicationName: "app-inventory-data-app-qa"
-
-                    keyVaultName: "$(KeyVaultName)"
-
-                    environmentName: "qa"
 
 # ============================================================
 # Production
@@ -228,7 +171,6 @@ stages:
       )
 
     variables:
-      - group: "Artifact Configurations"
       - group: "InventoryDataApplication Production Configuration"
 
     jobs:
@@ -236,10 +178,8 @@ stages:
       - deployment: Deploy
         displayName: "Deploy"
         environment: "Prod"
-
         workspace:
           clean: all
-
         strategy:
           runOnce:
             deploy:
@@ -259,26 +199,3 @@ stages:
                     keyVaultName: "$(KeyVaultName)"
 
                     startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
-
-      - deployment: Version
-        displayName: "Version"
-        dependsOn: Deploy
-        condition: succeeded()
-        environment: "Prod"
-
-        workspace:
-          clean: all
-
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - template: /pipeline-templates/version.yml
-                  parameters:
-                    azureSubscription: "Inventory-Data-App-Prod"
-
-                    applicationName: "app-inventory-data-app-prod"
-
-                    keyVaultName: "$(KeyVaultName)"
-
-                    environmentName: "prod"

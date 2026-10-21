@@ -82,28 +82,40 @@ steps:
   # ============================================================
   # Backend
   # ============================================================
-  - task: UsePythonVersion@0
+  - bash: |
+      set -euo pipefail
+
+      if ! command -v python3.11 >/dev/null 2>&1; then
+        echo "python3.11 not found on this agent. Installing via apt..."
+        sudo apt-get update
+        sudo apt-get install -y software-properties-common
+        sudo add-apt-repository -y ppa:deadsnakes/ppa
+        sudo apt-get update
+        sudo apt-get install -y python3.11 python3.11-venv python3.11-distutils
+      fi
+
+      python3.11 --version
     displayName: "Install Python 3.11"
-    inputs:
-      versionSpec: "3.11"
-      addToPath: true
 
   - bash: |
       set -euo pipefail
 
-      python --version
-      python -m pip install --upgrade pip
+      python3.11 -m venv "$(Agent.TempDirectory)/venv"
 
-      python -m pip install \
+      "$(Agent.TempDirectory)/venv/bin/python" -m pip install --upgrade pip
+
+      "$(Agent.TempDirectory)/venv/bin/python" -m pip install \
         -r "${{ parameters.backendSourcePath }}/requirements.txt"
 
-      python -m pip check
+      "$(Agent.TempDirectory)/venv/bin/python" -m pip check
+
+      echo "##vso[task.prependpath]$(Agent.TempDirectory)/venv/bin"
     displayName: "Validate Python Dependencies"
 
   - bash: |
       set -euo pipefail
 
-      cd "$(Build.SourcesDirectory)"
+      cd "${{ parameters.backendSourcePath }}"
 
       if find . -type f -name "test_*.py" -print -quit | grep -q .; then
         python -m pip install pytest
