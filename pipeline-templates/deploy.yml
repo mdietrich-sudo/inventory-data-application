@@ -152,22 +152,23 @@ steps:
 
         APPLICATION_NAME="${{ parameters.applicationName }}"
         STARTUP_COMMAND="${{ parameters.startupCommand }}"
+        RG_NAME="${{ parameters.azureSubscription }}"
 
         echo "Configuring App Service: $APPLICATION_NAME"
 
         az webapp show \
-          --name "$APPLICATION_NAME" \
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME" \
           --query "{name:name,state:state,hostName:defaultHostName}" \
           --output table
 
         az webapp config set \
-          --name "$APPLICATION_NAME" \
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME" \
           --linux-fx-version "PYTHON|3.11" \
           --startup-file "$STARTUP_COMMAND" \
           --output none
 
         az webapp config appsettings set \
-          --name "$APPLICATION_NAME" \
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME" \
           --settings \
             SCM_DO_BUILD_DURING_DEPLOYMENT="true" \
             ENABLE_ORYX_BUILD="true" \
@@ -236,19 +237,20 @@ steps:
         set -euo pipefail
 
         APPLICATION_NAME="${{ parameters.applicationName }}"
+        RG_NAME="${{ parameters.azureSubscription }}"
 
         echo "Restarting App Service after deployment."
 
         az webapp restart \
-          --name "$APPLICATION_NAME"
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME" 
 
         APP_STATE=$(az webapp show \
-          --name "$APPLICATION_NAME" \
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME"  \
           --query state \
           --output tsv)
 
         HOST_NAME=$(az webapp show \
-          --name "$APPLICATION_NAME" \
+          --name "$APPLICATION_NAME" --resource-group "$RG_NAME"  \
           --query defaultHostName \
           --output tsv)
 
