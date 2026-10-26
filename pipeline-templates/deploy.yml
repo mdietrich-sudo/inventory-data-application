@@ -191,23 +191,23 @@ steps:
       startUpCommand: "${{ parameters.startupCommand }}"
       deploymentMethod: "zipDeploy"
       appSettings: >
+        -FUNCTIONS_EXTENSION_VERSION "~4"
+        -FUNCTIONS_WORKER_RUNTIME "dotnet-isolated"
+        -EmailSenderServiceBusConnectionStringName "$(service
+        
+      appSettings: >
         -SCM_DO_BUILD_DURING_DEPLOYMENT "true"
         -ENABLE_ORYX_BUILD "true"
         -PYTHONPATH "/home/site/wwwroot/backend"
-
-        -APP_ENV "$(APP_ENV)"
-
+        -APP_ENV "$(env)"
         -APP_DB_URL "$(DATABASE-URL)"
-
         -DATA_SOURCE "bigquery"
         -TICKET_SINK "jira"
-
         -GCP_PROJECT "$(BIGQUERY-PROJECT-ID)"
         -BQ_DATASET "$(BIGQUERY-DATASET)"
         -BQ_LEDGER_TABLE "$(BIGQUERY-LEDGER-TABLE)"
         -BQ_PO_TABLE "$(BIGQUERY-PO-TABLE)"
         -GOOGLE_SERVICE_ACCOUNT_JSON "$(GCP-SERVICE-ACCOUNT-JSON)"
-
         -JIRA_BASE_URL "$(JIRA-BASE-URL)"
         -JIRA_EMAIL "$(JIRA-EMAIL)"
         -JIRA_API_TOKEN "$(JIRA-API-TOKEN)"
@@ -215,11 +215,9 @@ steps:
         -JIRA_ISSUE_TYPE "$(JIRA-ISSUE-TYPE)"
         -JIRA_FINGERPRINT_FIELD "$(JIRA-FINGERPRINT-FIELD)"
         -JIRA_DONE_TRANSITION "$(JIRA-DONE-TRANSITION)"
-
         -ENTRA_CLIENT_ID "$(ENTRA-CLIENT-ID)"
         -ENTRA_CLIENT_SECRET "$(ENTRA-CLIENT-SECRET)"
         -ENTRA_TENANT_ID "$(ENTRA-TENANT-ID)"
-
         -APPLICATION_VERSION "$(Build.BuildNumber)"
         -SOURCE_COMMIT "$(Build.SourceVersion)"
 
