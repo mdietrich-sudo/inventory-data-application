@@ -191,11 +191,6 @@ steps:
       startUpCommand: "${{ parameters.startupCommand }}"
       deploymentMethod: "zipDeploy"
       appSettings: >
-        -FUNCTIONS_EXTENSION_VERSION "~4"
-        -FUNCTIONS_WORKER_RUNTIME "dotnet-isolated"
-        -EmailSenderServiceBusConnectionStringName "$(service
-        
-      appSettings: >
         -SCM_DO_BUILD_DURING_DEPLOYMENT "true"
         -ENABLE_ORYX_BUILD "true"
         -PYTHONPATH "/home/site/wwwroot/backend"
