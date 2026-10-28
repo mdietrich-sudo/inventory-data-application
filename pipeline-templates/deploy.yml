@@ -21,6 +21,10 @@ parameters:
   - name: startupCommand
     type: string
 
+  - name: manageAppSettingsViaTerraform
+    type: boolean
+    default: false
+
 steps:
   - checkout: none
 
@@ -172,6 +176,7 @@ steps:
           --settings \
             SCM_DO_BUILD_DURING_DEPLOYMENT="true" \
             ENABLE_ORYX_BUILD="true" \
+            PROJECT="backend" \
             PYTHONPATH="/home/site/wwwroot/backend" \
             APPLICATION_VERSION="$(Build.BuildNumber)" \
             SOURCE_COMMIT="$(Build.SourceVersion)" \
@@ -190,31 +195,48 @@ steps:
       runtimeStack: "PYTHON|3.11"
       startUpCommand: "${{ parameters.startupCommand }}"
       deploymentMethod: "zipDeploy"
-      appSettings: >
-        -SCM_DO_BUILD_DURING_DEPLOYMENT "true"
-        -ENABLE_ORYX_BUILD "true"
-        -PYTHONPATH "/home/site/wwwroot/backend"
-        -APP_ENV "$(env)"
-        -APP_DB_URL "$(DATABASE-URL)"
-        -DATA_SOURCE "bigquery"
-        -TICKET_SINK "jira"
-        -GCP_PROJECT "$(BIGQUERY-PROJECT-ID)"
-        -BQ_DATASET "$(BIGQUERY-DATASET)"
-        -BQ_LEDGER_TABLE "$(BIGQUERY-LEDGER-TABLE)"
-        -BQ_PO_TABLE "$(BIGQUERY-PO-TABLE)"
-        -GOOGLE_SERVICE_ACCOUNT_JSON "$(GCP-SERVICE-ACCOUNT-JSON)"
-        -JIRA_BASE_URL "$(JIRA-BASE-URL)"
-        -JIRA_EMAIL "$(JIRA-EMAIL)"
-        -JIRA_API_TOKEN "$(JIRA-API-TOKEN)"
-        -JIRA_PROJECT_KEY "$(JIRA-PROJECT-KEY)"
-        -JIRA_ISSUE_TYPE "$(JIRA-ISSUE-TYPE)"
-        -JIRA_FINGERPRINT_FIELD "$(JIRA-FINGERPRINT-FIELD)"
-        -JIRA_DONE_TRANSITION "$(JIRA-DONE-TRANSITION)"
-        -ENTRA_CLIENT_ID "$(ENTRA-CLIENT-ID)"
-        -ENTRA_CLIENT_SECRET "$(ENTRA-CLIENT-SECRET)"
-        -ENTRA_TENANT_ID "$(ENTRA-TENANT-ID)"
-        -APPLICATION_VERSION "$(Build.BuildNumber)"
-        -SOURCE_COMMIT "$(Build.SourceVersion)"
+      # Two full alternatives (rather than conditionally inserting lines inside one block
+      # scalar - that insertion isn't a documented/guaranteed template-expansion pattern)
+      # selected by manageAppSettingsViaTerraform: when true (dev), Terraform
+      # (N-web-app-services) owns every key below via Key Vault references and this step must
+      # not also inject plaintext for the same keys, or they'd clobber the references on every
+      # deploy. APPLICATION_VERSION/SOURCE_COMMIT are build-time-only and stay pipeline-set
+      # either way - Terraform can't know them at apply time.
+      ${{ if parameters.manageAppSettingsViaTerraform }}:
+        appSettings: >
+          -SCM_DO_BUILD_DURING_DEPLOYMENT "true"
+          -ENABLE_ORYX_BUILD "true"
+          -PROJECT "backend"
+          -PYTHONPATH "/home/site/wwwroot/backend"
+          -APPLICATION_VERSION "$(Build.BuildNumber)"
+          -SOURCE_COMMIT "$(Build.SourceVersion)"
+      ${{ else }}:
+        appSettings: >
+          -SCM_DO_BUILD_DURING_DEPLOYMENT "true"
+          -ENABLE_ORYX_BUILD "true"
+          -PROJECT "backend"
+          -PYTHONPATH "/home/site/wwwroot/backend"
+          -APP_ENV "$(env)"
+          -APP_DB_URL "$(DATABASE-URL)"
+          -DATA_SOURCE "bigquery"
+          -TICKET_SINK "jira"
+          -GCP_PROJECT "$(BIGQUERY-PROJECT-ID)"
+          -BQ_DATASET "$(BIGQUERY-DATASET)"
+          -BQ_LEDGER_TABLE "$(BIGQUERY-LEDGER-TABLE)"
+          -BQ_PO_TABLE "$(BIGQUERY-PO-TABLE)"
+          -GOOGLE_SERVICE_ACCOUNT_JSON "$(GCP-SERVICE-ACCOUNT-JSON)"
+          -JIRA_BASE_URL "$(JIRA-BASE-URL)"
+          -JIRA_EMAIL "$(JIRA-EMAIL)"
+          -JIRA_API_TOKEN "$(JIRA-API-TOKEN)"
+          -JIRA_PROJECT_KEY "$(JIRA-PROJECT-KEY)"
+          -JIRA_ISSUE_TYPE "$(JIRA-ISSUE-TYPE)"
+          -JIRA_FINGERPRINT_FIELD "$(JIRA-FINGERPRINT-FIELD)"
+          -JIRA_DONE_TRANSITION "$(JIRA-DONE-TRANSITION)"
+          -ENTRA_CLIENT_ID "$(ENTRA-CLIENT-ID)"
+          -ENTRA_CLIENT_SECRET "$(ENTRA-CLIENT-SECRET)"
+          -ENTRA_TENANT_ID "$(ENTRA-TENANT-ID)"
+          -APPLICATION_VERSION "$(Build.BuildNumber)"
+          -SOURCE_COMMIT "$(Build.SourceVersion)"
 
   # ============================================================
   # Restart and verify deployment
