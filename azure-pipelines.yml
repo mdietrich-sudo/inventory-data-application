@@ -107,7 +107,7 @@ stages:
 
                     keyVaultName: "$(KeyVaultName)"
 
-                    startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
+                    startupCommand: "gunicorn --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
 
                     # Dev's app_settings are Key Vault references set by Terraform
                     # (dev/4-web-app-services, which fully owns app_settings - no
@@ -159,7 +159,7 @@ stages:
 
                     keyVaultName: "$(KeyVaultName)"
 
-                    startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
+                    startupCommand: "gunicorn --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
 
                     # QA's app_settings are Key Vault references set by Terraform
                     # (qa/4-web-app-services, which fully owns app_settings - no
@@ -212,7 +212,7 @@ stages:
 
                     keyVaultName: "$(KeyVaultName)"
 
-                    startupCommand: "gunicorn --chdir backend --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
+                    startupCommand: "gunicorn --worker-class uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 wonder.main:app"
 
                     # Production's app_settings are Key Vault references set by Terraform
                     # (prod/4-web-app-services, which fully owns app_settings - no
