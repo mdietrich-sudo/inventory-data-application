@@ -25,6 +25,29 @@ parameters:
     type: boolean
     default: false
 
+  # BigQuery read-only source (ledger and PO tables now live in separate GCP projects — gold vs
+  # silver). Not secrets, so set unconditionally in "Configure App Service" below rather than
+  # waiting on the not-yet-wired Terraform/Key Vault path.
+  - name: bqProject
+    type: string
+    default: "wonder-gold-prod"
+
+  - name: bqPoProject
+    type: string
+    default: "wonder-silver-prod"
+
+  - name: bqDataset
+    type: string
+    default: "inventory"
+
+  - name: bqLedgerTable
+    type: string
+    default: "consolidated_inventory_ledger"
+
+  - name: bqPoTable
+    type: string
+    default: "int_ledger_purchase_orders"
+
 steps:
   - checkout: none
 
@@ -231,6 +254,11 @@ steps:
             PYTHONPATH="/home/site/wwwroot/backend" \
             APPLICATION_VERSION="$(Build.BuildNumber)" \
             SOURCE_COMMIT="$(Build.SourceVersion)" \
+            GCP_PROJECT="${{ parameters.bqProject }}" \
+            GCP_PO_PROJECT="${{ parameters.bqPoProject }}" \
+            BQ_DATASET="${{ parameters.bqDataset }}" \
+            BQ_LEDGER_TABLE="${{ parameters.bqLedgerTable }}" \
+            BQ_PO_TABLE="${{ parameters.bqPoTable }}" \
           --output none
 
   # ============================================================
