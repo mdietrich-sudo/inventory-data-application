@@ -95,6 +95,45 @@ steps:
       RunAsPreJob: false
 
   # ============================================================
+  # Run database migrations
+  #
+  # Must run before the new code is deployed: the backend expects
+  # the schema Alembic owns to already be at head (wonder/db.py
+  # skips create_all outside SQLite, so nothing else provisions
+  # Postgres). Needs Key Vault above for DATABASE-URL - pulled as a
+  # secret regardless of manageAppSettingsViaTerraform, since that
+  # flag only controls how the App Service's own app settings get
+  # set, not what Key Vault: Get Secrets exposes to this job. Safe
+  # to re-run - `alembic upgrade head` is a no-op once already there.
+  # ============================================================
+  - task: UsePythonVersion@0
+    displayName: "Install Python 3.11 (Migrations)"
+    inputs:
+      versionSpec: "3.11"
+      addToPath: true
+
+  - bash: |
+      set -euo pipefail
+
+      BACKEND_DIR="${{ parameters.applicationDirectory }}/backend"
+      VENV_DIR="$(Agent.TempDirectory)/migration-venv"
+
+      python -m venv "$VENV_DIR"
+      source "$VENV_DIR/bin/activate"
+
+      python -m pip install --upgrade pip
+      python -m pip install -r "$BACKEND_DIR/requirements.txt"
+
+      echo "Running alembic upgrade head against the target database"
+      cd "$BACKEND_DIR"
+      alembic upgrade head
+
+      deactivate
+    displayName: "Run Database Migrations"
+    env:
+      APP_DB_URL: $(DATABASE-URL)
+
+  # ============================================================
   # Replace configuration tokens
   #
   # Key Vault must run before this step so its secrets are
