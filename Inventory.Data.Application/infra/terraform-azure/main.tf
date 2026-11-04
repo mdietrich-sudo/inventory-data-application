@@ -310,6 +310,7 @@ resource "azurerm_linux_web_app" "app" {
       DATA_SOURCE            = "bigquery"
       TICKET_SINK            = "jira"
       GCP_PROJECT            = var.bq_project
+      GCP_PO_PROJECT         = var.bq_po_project
       BQ_DATASET             = var.bq_dataset
       BQ_LEDGER_TABLE        = var.bq_ledger_table
       BQ_PO_TABLE            = var.bq_po_table

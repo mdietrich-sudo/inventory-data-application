@@ -56,10 +56,14 @@ class Settings(BaseSettings):
     # reference.WASTE_DAILY_THRESHOLDS (banded High/Urgent), not here.
 
     # --- BigQuery (only used when data_source=bigquery) ---
-    gcp_project: Optional[str] = None
+    gcp_project: Optional[str] = None   # ledger's project (e.g. "wonder-gold-prod")
     bq_dataset: Optional[str] = None
     bq_ledger_table: Optional[str] = None   # e.g. "unified_inventory_ledger"
     bq_po_table: Optional[str] = None        # e.g. "purchase_order_table"
+    # The PO table now lives in its own GCP project (silver), separate from the ledger's (gold), though
+    # both still share bq_dataset. Falls back to gcp_project when unset, so a single-project config
+    # (local/dev with both tables in one project) still works without setting this.
+    bq_po_project: Optional[str] = None
     # Supply-chain product/UoM catalog (same project, different dataset) — the master unit-conversion
     # source used by PO-06. hdr_product_sku = PO consumable_sku; vendor_product_skus = PO supplier_sku.
     bq_catalog_dataset: str = "supply_chain_catalog"

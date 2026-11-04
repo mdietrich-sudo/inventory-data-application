@@ -47,6 +47,7 @@ XFER_AGING_LOOKBACK_DAYS = 30  # XFER-04/07: only consider TOs created/picked wi
 def _build_sql(backfill: bool, lookback: int, high: float, cap: int, urgent: float = 0.50) -> str:
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     # Per-receipt event stream (the same rows the daily/backfill modes already scan) carrying a
     # running cumulative received qty per (po, ims_sku) — so we can pinpoint the BREACH date: the
     # receipt at which the ledger cumulative first crossed the ordered threshold = when the error
@@ -100,7 +101,7 @@ ordered AS (   -- ordered in BOTH units + the PO's OWN received_qty (LAYER 1), p
          SUM(received_qty)         AS po_received,     -- the PO's own cumulative received (packaging)
          ANY_VALUE(consumable_uom) AS ordered_uom, ANY_VALUE(ims_uom) AS ims_uom,
          ANY_VALUE(supplier_name)  AS supplier, ANY_VALUE(status) AS status
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE ims_sku IS NOT NULL AND order_type = 'Purchase'   -- PO-side: purchases only (for now)
   GROUP BY po, ims_sku),
 breach AS (
@@ -258,6 +259,7 @@ def _build_price_sql(backfill: bool, lookback: int, cap: int) -> str:
     backfill sweeps the lookback window. Age anchors to po_date_utc."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(po_date_utc) = @run_date" if not backfill else
                    f"AND DATE(po_date_utc) <= @run_date "
                    f"AND po_date_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -267,7 +269,7 @@ def _build_price_sql(backfill: bool, lookback: int, cap: int) -> str:
          ANY_VALUE(order_type) AS order_type,
          ANY_VALUE(supplier_name) AS supplier_name, ANY_VALUE(supplier_sku_name) AS supplier_sku_name,
          ANY_VALUE(status) AS status, MIN(supplier_price) AS supplier_price, MIN(po_date_utc) AS po_date_utc
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND (supplier_price IS NULL OR supplier_price = 0)
         AND supplier_sku IS NOT NULL AND UPPER(status) = 'CLOSED' {date_filter}
   GROUP BY po, supplier_sku),
@@ -313,12 +315,13 @@ def recheck_price(ds, pairs):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     keys = ["%s~~%s" % (p, s) for (p, s) in pairs if p is not None and s is not None]
     if not keys:
         return {}
     sql = f"""
     SELECT po, supplier_sku AS sku, MIN(supplier_price) AS price
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Purchase' AND CONCAT(po, '~~', supplier_sku) IN UNNEST(@keys)
     GROUP BY po, sku"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
@@ -340,6 +343,7 @@ def _build_no_receipt_overdue_sql(cap: int, overdue_days: int, lookback_days: in
     ordered oldest-expected first so the most overdue surface within the cap."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     # Optional recency floor: only POs whose expected receipt date is within the last `lookback_days`
     # (keeps the rule on recently-overdue POs, not the full historical backlog). 0 = no floor.
     window = (f"\n    AND expected_date >= DATE_SUB(@run_date, INTERVAL {lookback_days} DAY)"
@@ -359,7 +363,7 @@ def _build_no_receipt_overdue_sql(cap: int, overdue_days: int, lookback_days: in
          MAX(IF(UPPER(status) = 'OPEN', expected_date, NULL)) AS expected_date,
          SUM(IF(UPPER(status) = 'OPEN', COALESCE(consumable_sku_qty, 0), 0)) AS total_ordered,
          COUNTIF(UPPER(status) = 'OPEN') AS open_line_count
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND po IS NOT NULL AND TRIM(po) <> ''
   GROUP BY po),
 flagged AS (
@@ -417,11 +421,12 @@ def recheck_no_receipt_overdue(ds, pos):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     sql = f"""SELECT po,
        SUM(COALESCE(received_qty, 0)) AS total_received,
        LOGICAL_OR(UPPER(status) = 'OPEN') AS still_open,
        LOGICAL_OR(UPPER(status) IN ('CANCELLED', 'CANCELED', 'VOIDED')) AS cancelled
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Purchase' AND po IN UNNEST(@pos)
     GROUP BY po"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
@@ -444,6 +449,7 @@ def _build_partial_not_closed_sql(cap: int, overdue_days: int, lookback_days: in
     backfill; ordered oldest-expected first so the most overdue surface within the cap."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     window = (f"\n    AND expected_date >= DATE_SUB(@run_date, INTERVAL {lookback_days} DAY)"
               if lookback_days and lookback_days > 0 else "")
     return f"""WITH po_agg AS (
@@ -461,7 +467,7 @@ def _build_partial_not_closed_sql(cap: int, overdue_days: int, lookback_days: in
          -- schedule measured on the not-yet-closed lines (the outstanding balance)
          MAX(IF(UPPER(status) NOT IN {_PO_CLOSED_STATES}, expected_date, NULL)) AS expected_date,
          COUNTIF(UPPER(status) NOT IN {_PO_CLOSED_STATES}) AS open_line_count
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND po IS NOT NULL AND TRIM(po) <> ''
   GROUP BY po),
 flagged AS (
@@ -521,11 +527,12 @@ def recheck_partial_not_closed(ds, pos):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     sql = f"""SELECT po,
        SUM(COALESCE(received_qty, 0)) AS total_received,
        SUM(COALESCE(supplier_sku_qty, 0)) AS total_ordered,
        LOGICAL_OR(UPPER(status) NOT IN {_PO_CLOSED_STATES}) AS not_closed
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Purchase' AND po IN UNNEST(@pos)
     GROUP BY po"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
@@ -539,6 +546,7 @@ def _build_null_po_sql(backfill: bool, lookback: int, cap: int) -> str:
     finds 0 on current data; wired so it tickets + auto-closes if upstream ever degrades."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(po_date_utc) = @run_date" if not backfill else
                    f"AND (po_date_utc IS NULL OR (DATE(po_date_utc) <= @run_date "
                    f"AND po_date_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)))")
@@ -546,7 +554,7 @@ def _build_null_po_sql(backfill: bool, lookback: int, cap: int) -> str:
   SELECT CAST(_id AS STRING) AS id, ANY_VALUE(supplier_name) AS supplier_name,
          ANY_VALUE(supplier_sku) AS supplier_sku, ANY_VALUE(consumable_sku) AS consumable_sku,
          MIN(po_date_utc) AS po_date_utc
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND (po IS NULL OR TRIM(po) = '') {date_filter}
   GROUP BY id),
 ranked AS (SELECT *, COUNT(*) OVER() AS total_matches, ROW_NUMBER() OVER (ORDER BY po_date_utc DESC) AS rn FROM flagged)
@@ -582,8 +590,9 @@ def recheck_null_po(ds, ids):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     sql = f"""SELECT CAST(_id AS STRING) AS id, MAX(IF(po IS NULL OR TRIM(po) = '', 1, 0)) AS still_null
-    FROM `{proj}.{dset}.{po}` WHERE CAST(_id AS STRING) IN UNNEST(@ids) GROUP BY id"""
+    FROM `{po_proj}.{dset}.{po}` WHERE CAST(_id AS STRING) IN UNNEST(@ids) GROUP BY id"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ArrayQueryParameter("ids", "STRING", [str(i) for i in ids])])
     return {r.id: {"missing": bool(r.still_null)} for r in ds.client.query(sql, job_config=cfg).result()}
@@ -741,6 +750,7 @@ def _build_missing_uom_conversion_sql(backfill: bool, lookback: int, cap: int) -
     in-scope PO date."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     cat = f"{proj}.{settings.bq_catalog_dataset}.{settings.bq_products_table}"
     date_filter = ("AND DATE(po_date_utc) = @run_date" if not backfill else
                    f"AND DATE(po_date_utc) <= @run_date "
@@ -760,7 +770,7 @@ po AS (   -- Wonder-family purchase lines in scope, collapsed to one row per (co
          ANY_VALUE(po_source_system) AS system, ANY_VALUE(ims_sku_type) AS sku_type,
          ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(po) AS sample_po, COUNT(DISTINCT po) AS po_count,
          MIN(po_date_utc) AS first_po_date, MAX(po_date_utc) AS last_po_date
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND consumable_sku IS NOT NULL AND supplier_sku IS NOT NULL
     AND (ims_sku_type IN ('WSKU','Pack SKU') OR REGEXP_CONTAINS(consumable_sku, r'^40[0-9]{{5}}$'))
     AND NOT REGEXP_CONTAINS(consumable_sku, r'^9[0-9]{{6}}$')  -- exclude 9xxxxxx smallwares/packaging (Uline/Ed Don) — never in the food catalog
@@ -847,6 +857,7 @@ def _build_sku_not_on_po_sql(backfill: bool, lookback: int, cap: int) -> str:
     Ledger-sourced, so it carries the receiving l1/l2 movement."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(datetime_utc) = @run_date" if not backfill else
                    f"AND DATE(datetime_utc) <= @run_date "
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -863,10 +874,10 @@ def _build_sku_not_on_po_sql(backfill: bool, lookback: int, cap: int) -> str:
   GROUP BY po, consumable_sku),
 po_lines AS (SELECT po, consumable_sku, SUM(consumable_sku_qty) AS ordered_qty,
                     ANY_VALUE(consumable_uom) AS ordered_uom
-             FROM `{proj}.{dset}.{po}`
+             FROM `{po_proj}.{dset}.{po}`
              WHERE order_type = 'Purchase' AND consumable_sku IS NOT NULL
              GROUP BY po, consumable_sku),
-po_exists AS (SELECT po, ANY_VALUE(supplier_name) AS supplier FROM `{proj}.{dset}.{po}`
+po_exists AS (SELECT po, ANY_VALUE(supplier_name) AS supplier FROM `{po_proj}.{dset}.{po}`
               WHERE order_type = 'Purchase' GROUP BY po),
 flagged AS (
   SELECT l.*, pe.supplier, pl.ordered_qty, pl.ordered_uom,
@@ -920,11 +931,12 @@ def recheck_sku_on_po(ds, pairs):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     keys = ["%s~~%s" % (p, s) for (p, s) in pairs if p is not None and s is not None]
     if not keys:
         return set()
     sql = f"""SELECT CONCAT(po, '~~', consumable_sku) AS key
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Purchase' AND CONCAT(po, '~~', consumable_sku) IN UNNEST(@keys)
     GROUP BY po, consumable_sku
     HAVING SUM(consumable_sku_qty) > 0"""
@@ -947,6 +959,7 @@ def _build_transfer_order_missing_sql(backfill: bool, lookback: int, cap: int) -
     """
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(datetime_utc) = @run_date" if not backfill else
                    f"AND DATE(datetime_utc) <= @run_date "
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -961,7 +974,7 @@ def _build_transfer_order_missing_sql(backfill: bool, lookback: int, cap: int) -
   WHERE ref_order_type='Transfer Order' AND l2_action='Transfer Out' AND ref_order_id IS NOT NULL
     AND system_of_origin != 'digital_transfer_warehouse' {date_filter}
   GROUP BY to_id),
-to_pop AS (SELECT DISTINCT po AS to_id FROM `{proj}.{dset}.{po}` WHERE order_type='Transfer'),
+to_pop AS (SELECT DISTINCT po AS to_id FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer'),
 flagged AS (SELECT p.* FROM picks p LEFT JOIN to_pop t USING (to_id) WHERE t.to_id IS NULL),
 ranked AS (SELECT *, COUNT(*) OVER() AS total_matches, ROW_NUMBER() OVER (ORDER BY last_seen DESC) AS rn FROM flagged)
 SELECT * EXCEPT(rn) FROM ranked WHERE rn <= {cap} ORDER BY last_seen DESC"""
@@ -998,10 +1011,11 @@ def recheck_to_exists(ds, to_ids):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     ids = [str(i) for i in to_ids if i is not None]
     if not ids:
         return set()
-    sql = f"""SELECT DISTINCT po AS id FROM `{proj}.{dset}.{po}`
+    sql = f"""SELECT DISTINCT po AS id FROM `{po_proj}.{dset}.{po}`
     WHERE order_type='Transfer' AND po IN UNNEST(@ids)"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ArrayQueryParameter("ids", "STRING", ids)])
@@ -1021,6 +1035,7 @@ def _build_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -> str:
     day). This is the same lesson as PO-03's ims_sku re-key — see docs/rule-sql-guide.md."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(datetime_utc) = @run_date" if not backfill else
                    f"AND DATE(datetime_utc) <= @run_date "
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -1036,9 +1051,9 @@ def _build_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -> str:
     AND ims_sku IS NOT NULL AND system_of_origin != 'digital_transfer_warehouse' {date_filter}
   GROUP BY to_id, ims_sku),
 to_lines AS (SELECT po, ims_sku, SUM(consumable_sku_qty) AS ordered_qty
-             FROM `{proj}.{dset}.{po}` WHERE order_type='Transfer' AND ims_sku IS NOT NULL
+             FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer' AND ims_sku IS NOT NULL
              GROUP BY po, ims_sku),
-to_exists AS (SELECT DISTINCT po FROM `{proj}.{dset}.{po}` WHERE order_type='Transfer'),
+to_exists AS (SELECT DISTINCT po FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer'),
 flagged AS (
   SELECT p.*, (l.ims_sku IS NOT NULL) AS on_to, l.ordered_qty
   FROM picks p JOIN to_exists e ON p.to_id = e.po
@@ -1085,11 +1100,12 @@ def recheck_sku_on_to(ds, pairs):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     keys = ["%s~~%s" % (t, s) for (t, s) in pairs if t is not None and s is not None]
     if not keys:
         return set()
     sql = f"""SELECT CONCAT(po, '~~', ims_sku) AS key
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Transfer' AND CONCAT(po, '~~', ims_sku) IN UNNEST(@keys)
     GROUP BY po, ims_sku
     HAVING SUM(consumable_sku_qty) > 0"""
@@ -1115,6 +1131,7 @@ def _build_received_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -
     so it's the correct predicate for this direction; XFER-02 doesn't need it and wasn't changed."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     date_filter = ("AND DATE(datetime_utc) = @run_date" if not backfill else
                    f"AND DATE(datetime_utc) <= @run_date "
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -1129,12 +1146,12 @@ def _build_received_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -
   WHERE ref_order_type='Transfer Order' AND l2_action IN ('Transfer In','Received') AND ref_order_id IS NOT NULL
     AND ims_sku IS NOT NULL AND system_of_origin != 'digital_transfer_warehouse' {date_filter}
   GROUP BY to_id, ims_sku),
-to_exists AS (SELECT DISTINCT po FROM `{proj}.{dset}.{po}` WHERE order_type='Transfer'),
+to_exists AS (SELECT DISTINCT po FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer'),
 joined AS (
   SELECT p.to_id, p.ims_sku, p.consumable_sku, p.item_name, p.facility, p.system, p.net_qty,
          p.first_seen, p.last_seen, p.move_l1, p.move_l2, l.consumable_sku_qty
   FROM picks p JOIN to_exists e ON p.to_id = e.po
-  LEFT JOIN `{proj}.{dset}.{po}` l ON l.po = p.to_id AND l.order_type='Transfer'
+  LEFT JOIN `{po_proj}.{dset}.{po}` l ON l.po = p.to_id AND l.order_type='Transfer'
     AND (l.ims_sku = p.ims_sku OR l.ims_sku LIKE CONCAT(p.ims_sku, '-%'))),
 agg AS (
   SELECT to_id, ims_sku, ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(item_name) AS item_name,
@@ -1185,12 +1202,13 @@ def recheck_received_sku_on_to(ds, pairs):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     pairs = [(t, s) for (t, s) in pairs if t is not None and s is not None]
     if not pairs:
         return set()
     to_ids = list({t for t, _ in pairs})
     sql = f"""SELECT po, ims_sku, SUM(consumable_sku_qty) AS ordered_qty
-    FROM `{proj}.{dset}.{po}`
+    FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Transfer' AND po IN UNNEST(@to_ids)
     GROUP BY po, ims_sku
     HAVING SUM(consumable_sku_qty) > 0"""
@@ -1239,6 +1257,7 @@ def _build_no_pick_activity_sql(cap: int, no_pick_days: int, lookback_days: int 
     filter, live volume is a believable ~10/day (current backlog: 150 over a 30-day window)."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     excluded = ",".join("'%s'" % s for s in _TO_EXCLUDED_STATUSES)
     window = (f"\n    AND t.order_date >= DATE_SUB(@run_date, INTERVAL {lookback_days} DAY)"
               if lookback_days and lookback_days > 0 else "")
@@ -1250,7 +1269,7 @@ def _build_no_pick_activity_sql(cap: int, no_pick_days: int, lookback_days: int 
          MAX(IF(UPPER(status) NOT IN ({excluded}), expected_date, NULL)) AS due_date,
          ANY_VALUE(destination_name) AS facility, ANY_VALUE(destination_id) AS facility_id,
          ANY_VALUE(po_source_system) AS system
-  FROM `{proj}.{dset}.{po}`
+  FROM `{po_proj}.{dset}.{po}`
   WHERE order_type='Transfer' AND po IS NOT NULL AND TRIM(po) <> ''
   GROUP BY po),
 picked AS (SELECT DISTINCT ref_order_id AS po FROM `{proj}.{dset}.{led}`
@@ -1307,13 +1326,14 @@ def recheck_no_pick_activity(ds, to_ids):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     ids = [str(i) for i in to_ids if i is not None]
     if not ids:
         return set()
     excluded = ",".join("'%s'" % s for s in _TO_ALREADY_PICKED_STATUSES)
     sql = f"""WITH picked AS (SELECT DISTINCT ref_order_id AS po FROM `{proj}.{dset}.{led}`
   WHERE ref_order_type='Transfer Order' AND l2_action='Transfer Out' AND ref_order_id IN UNNEST(@ids)),
-advanced AS (SELECT DISTINCT po FROM `{proj}.{dset}.{po}`
+advanced AS (SELECT DISTINCT po FROM `{po_proj}.{dset}.{po}`
   WHERE order_type='Transfer' AND po IN UNNEST(@ids) AND UPPER(status) IN ({excluded}))
 SELECT po FROM picked UNION DISTINCT SELECT po FROM advanced"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
@@ -1335,6 +1355,7 @@ def _build_picked_not_received_sql(cap: int, not_received_days: int, lookback_da
     is rarer on transfers (23 of 92,757 live) but this is the guard for it."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, po = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     window = (f"\n    AND pk.first_pick >= DATE_SUB(@run_date, INTERVAL {lookback_days} DAY)"
               if lookback_days and lookback_days > 0 else "")
     return f"""WITH picked AS (
@@ -1348,7 +1369,7 @@ received AS (SELECT DISTINCT ref_order_id AS po FROM `{proj}.{dset}.{led}`
 to_exists AS (SELECT po, ARRAY_AGG(DISTINCT status IGNORE NULLS) AS statuses,
     -- latest scheduled delivery date across the lines with nothing received yet
     MAX(IF(COALESCE(received_qty, 0) <= 0, expected_date, NULL)) AS due_date
-  FROM `{proj}.{dset}.{po}` WHERE order_type='Transfer' GROUP BY po),
+  FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer' GROUP BY po),
 flagged AS (
   SELECT pk.*, e.due_date,
          IFNULL(GREATEST(pk.first_pick, e.due_date), pk.first_pick) AS aging_from,
@@ -1980,12 +2001,13 @@ def breakdown(ds, po: str, ims_sku: str, system: str = None):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, potbl = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     sys_filter = "AND system_of_origin = @sys" if (system and system != "—") else ""
     sql = f"""
     SELECT 'PO' AS source, consumable_sku_qty AS qty, consumable_uom AS uom, order_type,
            CAST(NULL AS STRING) AS l1_action, CAST(NULL AS STRING) AS l2_action, status,
            CAST(NULL AS STRING) AS facility, po_date_utc AS ts
-    FROM `{proj}.{dset}.{potbl}` WHERE po = @po AND ims_sku = @sku AND order_type = 'Purchase'
+    FROM `{po_proj}.{dset}.{potbl}` WHERE po = @po AND ims_sku = @sku AND order_type = 'Purchase'
     UNION ALL
     SELECT 'LEDGER', consumable_quantity_change, consumable_uom, CAST(NULL AS STRING),
            l1_action, l2_action, CAST(NULL AS STRING), facility_name, datetime_utc
@@ -2046,6 +2068,7 @@ def recheck(ds, pairs):
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     led, potbl = settings.bq_ledger_table, settings.bq_po_table
+    po_proj = settings.bq_po_project or settings.gcp_project
     keys = ["%s~~%s" % (p, s) for (p, s) in pairs if p is not None and s is not None]
     if not keys:
         return {}
@@ -2061,7 +2084,7 @@ def recheck(ds, pairs):
     ordered AS (   -- LAYER 1 basis (po_recv vs ordered_pkg) + Layer 2 denominator (ordered_base)
       SELECT po, ims_sku AS sku, SUM(ims_sku_qty) AS ordered_pkg, SUM(consumable_sku_qty) AS ordered_base,
              SUM(received_qty) AS po_recv, ANY_VALUE(consumable_uom) AS ouom
-      FROM `{proj}.{dset}.{potbl}`
+      FROM `{po_proj}.{dset}.{potbl}`
       WHERE order_type = 'Purchase' AND ims_sku IS NOT NULL
         AND CONCAT(po, '~~', ims_sku) IN UNNEST(@keys)
       GROUP BY po, sku)

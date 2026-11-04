@@ -41,12 +41,13 @@ class BigQueryDataSource(DataSource):
             )
         self.client = bigquery.Client(project=settings.gcp_project, credentials=credentials)
 
-    def _q(self, table: str) -> str:
-        return "`%s.%s.%s`" % (settings.gcp_project, settings.bq_dataset, table)
+    def _q(self, table: str, project: Optional[str] = None) -> str:
+        return "`%s.%s.%s`" % (project or settings.gcp_project, settings.bq_dataset, table)
 
     def fetch_table(self, table: str, run_date: Optional[str] = None) -> List[Dict]:
         if table == PO_TABLE:
-            sql = "SELECT * FROM %s" % self._q(settings.bq_po_table)
+            po_project = settings.bq_po_project or settings.gcp_project
+            sql = "SELECT * FROM %s" % self._q(settings.bq_po_table, po_project)
             return [dict(r) for r in self.client.query(sql).result()]
         if table == LEDGER_TABLE:
             col = LEDGER["txn_date"]

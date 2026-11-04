@@ -168,9 +168,15 @@ variable "db_allowed_ip_ranges" {
 
 # --- BigQuery (read-only source; the data does NOT move to Azure) ---
 variable "bq_project" {
-  description = "GCP project holding the inventory dataset (ledger + PO)."
+  description = "GCP project holding the ledger table."
   type        = string
-  default     = "wonder-dw-prod-brd"
+  default     = "wonder-gold-prod"
+}
+
+variable "bq_po_project" {
+  description = "GCP project holding the PO table (separate from bq_project; both still share bq_dataset)."
+  type        = string
+  default     = "wonder-silver-prod"
 }
 
 variable "erp_bq_project" {

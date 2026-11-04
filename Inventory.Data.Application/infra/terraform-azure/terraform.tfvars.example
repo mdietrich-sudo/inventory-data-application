@@ -34,7 +34,8 @@ always_on                = true   # keep resident so `alembic upgrade head` isn'
 # daily_run_poll_budget_seconds = 480
 
 # BigQuery source (read-only; the data stays in GCP — only hosting moves to Azure)
-bq_project      = "wonder-dw-prod-brd"
+bq_project      = "wonder-gold-prod"    # ledger's project
+bq_po_project   = "wonder-silver-prod"  # PO table's project (separate from the ledger's)
 bq_dataset      = "inventory"
 bq_ledger_table = "consolidated_inventory_ledger"
 bq_po_table     = "int_ledger_purchase_orders"
