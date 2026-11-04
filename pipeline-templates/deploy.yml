@@ -106,11 +106,23 @@ steps:
   # set, not what Key Vault: Get Secrets exposes to this job. Safe
   # to re-run - `alembic upgrade head` is a no-op once already there.
   # ============================================================
-  - task: UsePythonVersion@0
+  - bash: |
+      set -euo pipefail
+
+      # UsePythonVersion@0 downloads a portable build this self-hosted agent can't run
+      # (missing libpython3.11.so.1.0) - use the system python3.11 instead, same as
+      # build.yml's "Install Python 3.11" step.
+      if ! command -v python3.11 >/dev/null 2>&1; then
+        echo "python3.11 not found on this agent. Installing via apt..."
+        sudo apt-get update
+        sudo apt-get install -y software-properties-common
+        sudo add-apt-repository -y ppa:deadsnakes/ppa
+        sudo apt-get update
+        sudo apt-get install -y python3.11 python3.11-venv python3.11-distutils
+      fi
+
+      python3.11 --version
     displayName: "Install Python 3.11 (Migrations)"
-    inputs:
-      versionSpec: "3.11"
-      addToPath: true
 
   - bash: |
       set -euo pipefail
@@ -118,7 +130,7 @@ steps:
       BACKEND_DIR="${{ parameters.applicationDirectory }}/backend"
       VENV_DIR="$(Agent.TempDirectory)/migration-venv"
 
-      python -m venv "$VENV_DIR"
+      python3.11 -m venv "$VENV_DIR"
       source "$VENV_DIR/bin/activate"
 
       python -m pip install --upgrade pip
