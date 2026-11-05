@@ -1,0 +1,169 @@
+parameters:
+  - name: azureSubscription
+    type: string
+
+  - name: artifactName
+    type: string
+    default: "application"
+
+  - name: applicationDirectory
+    type: string
+
+  - name: keyVaultName
+    type: string
+
+  - name: bqProject
+    type: string
+    default: "wonder-gold-prod"
+
+  - name: bqPoProject
+    type: string
+    default: "wonder-silver-prod"
+
+  - name: bqDataset
+    type: string
+    default: "inventory"
+
+  - name: bqLedgerTable
+    type: string
+    default: "consolidated_inventory_ledger"
+
+  - name: bqPoTable
+    type: string
+    default: "int_ledger_purchase_orders"
+
+steps:
+  - checkout: none
+
+  - download: none
+
+  # ============================================================
+  # Download the build artifact (need backend/requirements.txt + the wonder/ package to import)
+  # ============================================================
+  - task: DownloadPipelineArtifact@2
+    displayName: "Download Application Artifact"
+    inputs:
+      buildType: "current"
+      artifactName: "${{ parameters.artifactName }}"
+      targetPath: "${{ parameters.applicationDirectory }}"
+
+  # ============================================================
+  # Retrieve environment secrets (same Key Vault the app itself reads at runtime)
+  # ============================================================
+  - task: AzureKeyVault@2
+    displayName: "Azure Key Vault: Get Secrets"
+    inputs:
+      azureSubscription: "${{ parameters.azureSubscription }}"
+      KeyVaultName: "${{ parameters.keyVaultName }}"
+      SecretsFilter: "*"
+      RunAsPreJob: false
+
+  # ============================================================
+  # Python (same workaround as deploy.yml - UsePythonVersion@0 can't run on this agent)
+  # ============================================================
+  - bash: |
+      set -euo pipefail
+      if ! command -v python3.11 >/dev/null 2>&1; then
+        echo "python3.11 not found on this agent. Installing via apt..."
+        sudo apt-get update
+        sudo apt-get install -y software-properties-common
+        sudo add-apt-repository -y ppa:deadsnakes/ppa
+        sudo apt-get update
+        sudo apt-get install -y python3.11 python3.11-venv python3.11-distutils
+      fi
+      python3.11 --version
+    displayName: "Install Python 3.11 (Backfill)"
+
+  - bash: |
+      set -euo pipefail
+      BACKEND_DIR="${{ parameters.applicationDirectory }}/backend"
+      VENV_DIR="$(Agent.TempDirectory)/backfill-venv"
+      python3.11 -m venv "$VENV_DIR"
+      "$VENV_DIR/bin/python" -m pip install --upgrade pip
+      "$VENV_DIR/bin/python" -m pip install -r "$BACKEND_DIR/requirements.txt"
+      echo "##vso[task.setvariable variable=BACKFILL_VENV]$VENV_DIR"
+    displayName: "Install Backend Dependencies"
+
+  # ============================================================
+  # Step 1: read-only access check against both projects. Pure metadata call (get_table), no
+  # query/scan cost. Fails the job (and skips the backfill step below) on any permission error.
+  # ============================================================
+  - bash: |
+      set -euo pipefail
+      "$(BACKFILL_VENV)/bin/python" - <<'PYEOF'
+      import json, os
+      from google.cloud import bigquery
+      from google.oauth2 import service_account
+
+      info = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+      creds = service_account.Credentials.from_service_account_info(
+          info, scopes=["https://www.googleapis.com/auth/bigquery"])
+      client = bigquery.Client(project=os.environ["GCP_PROJECT"], credentials=creds)
+
+      ledger_ref = "%s.%s.%s" % (os.environ["GCP_PROJECT"], os.environ["BQ_DATASET"], os.environ["BQ_LEDGER_TABLE"])
+      po_ref = "%s.%s.%s" % (os.environ["GCP_PO_PROJECT"], os.environ["BQ_DATASET"], os.environ["BQ_PO_TABLE"])
+
+      for label, ref in [("ledger (gold)", ledger_ref), ("PO (silver)", po_ref)]:
+          t = client.get_table(ref)
+          print("OK  %-14s %s  (%s rows, %.1f MB)"
+                % (label, ref, format(t.num_rows or 0, ","), (t.num_bytes or 0) / 1e6))
+      PYEOF
+    displayName: "Check BigQuery Access (gold + silver)"
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: $(GCP-SERVICE-ACCOUNT-JSON)
+      GCP_PROJECT: "${{ parameters.bqProject }}"
+      GCP_PO_PROJECT: "${{ parameters.bqPoProject }}"
+      BQ_DATASET: "${{ parameters.bqDataset }}"
+      BQ_LEDGER_TABLE: "${{ parameters.bqLedgerTable }}"
+      BQ_PO_TABLE: "${{ parameters.bqPoTable }}"
+
+  # ============================================================
+  # Step 2: the actual one-day backfill. Only reached if Step 1 succeeded. Mirrors wonder/seed.py's
+  # BigQuery branch (catalog sync + one backfill=True validation pass) WITHOUT its reset_db() call -
+  # this must stay non-destructive since it's meant to be safely re-runnable.
+  # Creates REAL Jira tickets in whatever TICKET_SINK=jira project is configured via Key Vault.
+  # ============================================================
+  - bash: |
+      set -euo pipefail
+      BACKEND_DIR="${{ parameters.applicationDirectory }}/backend"
+      cd "$BACKEND_DIR"
+      "$(BACKFILL_VENV)/bin/python" - <<'PYEOF'
+      from datetime import date
+
+      from wonder.config import settings
+      from wonder.db import SessionLocal
+      from wonder.seed import sync_catalog
+      from wonder.datasource import get_datasource
+      from wonder.tickets import get_ticket_sink
+      from wonder.jobs import run_validation
+
+      run_date = settings.run_date or date.today().isoformat()
+      db = SessionLocal()
+      try:
+          sync_catalog(db)
+          ds = get_datasource([run_date])
+          sink = get_ticket_sink()
+          run = run_validation(db, run_date, ds, sink, backfill=True)
+          print("Backfill complete: date=%s scanned=%d seen=%d new=%d auto-closed=%d"
+                % (run.run_date, run.rows_scanned, run.error_count, run.new_count, run.autoclosed_count))
+      finally:
+          db.close()
+      PYEOF
+    displayName: "Run One-Day BigQuery Backfill (creates real Jira tickets)"
+    env:
+      APP_DB_URL: $(DATABASE-URL)
+      DATA_SOURCE: "bigquery"
+      TICKET_SINK: "jira"
+      GCP_PROJECT: "${{ parameters.bqProject }}"
+      GCP_PO_PROJECT: "${{ parameters.bqPoProject }}"
+      BQ_DATASET: "${{ parameters.bqDataset }}"
+      BQ_LEDGER_TABLE: "${{ parameters.bqLedgerTable }}"
+      BQ_PO_TABLE: "${{ parameters.bqPoTable }}"
+      GOOGLE_SERVICE_ACCOUNT_JSON: $(GCP-SERVICE-ACCOUNT-JSON)
+      JIRA_BASE_URL: $(JIRA-BASE-URL)
+      JIRA_EMAIL: $(JIRA-EMAIL)
+      JIRA_API_TOKEN: $(JIRA-API-TOKEN)
+      JIRA_PROJECT_KEY: $(JIRA-PROJECT-KEY)
+      JIRA_ISSUE_TYPE: $(JIRA-ISSUE-TYPE)
+      JIRA_FINGERPRINT_FIELD: $(JIRA-FINGERPRINT-FIELD)
+      JIRA_DONE_TRANSITION: $(JIRA-DONE-TRANSITION)

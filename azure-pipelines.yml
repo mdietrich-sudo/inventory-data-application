@@ -25,6 +25,11 @@ parameters:
     type: boolean
     default: false
 
+  - name: BackfillDevelop
+    displayName: "Backfill Develop (1-day, creates real Jira tickets)"
+    type: boolean
+    default: false
+
 stages:
 
 # ============================================================
@@ -115,6 +120,45 @@ stages:
                     # values for the same keys, or they'd clobber the references on every
                     # deploy.
                     manageAppSettingsViaTerraform: true
+
+# ============================================================
+# Backfill Develop (manual, one-off: checks BigQuery access then runs a single-day backfill)
+# ============================================================
+
+- ${{ if parameters.BackfillDevelop }}:
+  - stage: BackfillDevelop
+    displayName: "Backfill Develop"
+    dependsOn: Build
+
+    condition: |
+      and(
+        succeeded(),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+
+    variables:
+      - group: "InventoryDataApplication Develop Configuration"
+
+    jobs:
+
+      - deployment: Backfill
+        displayName: "Backfill"
+        environment: "Develop"
+        workspace:
+          clean: all
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: /pipeline-templates/backfill.yml
+                  parameters:
+                    azureSubscription: "Inventory-Data-App-Dev"
+
+                    artifactName: "application"
+
+                    applicationDirectory: "$(Pipeline.Workspace)/application"
+
+                    keyVaultName: "$(KeyVaultName)"
 
 # ============================================================
 # QA
