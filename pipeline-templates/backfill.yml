@@ -74,6 +74,11 @@ steps:
         echo "Vault: ${{ parameters.keyVaultName }}"
         az keyvault secret list --vault-name "${{ parameters.keyVaultName }}" --query "[].name" -o tsv
 
+        echo ""
+        echo "--- GCP-SERVICE-ACCOUNT-JSON: value length + enabled state (never the value itself) ---"
+        az keyvault secret show --vault-name "${{ parameters.keyVaultName }}" --name "GCP-SERVICE-ACCOUNT-JSON" \
+          --query "{enabled: attributes.enabled, length: length(value)}" -o jsonc
+
   # ============================================================
   # Python (same workaround as deploy.yml - UsePythonVersion@0 can't run on this agent)
   # ============================================================
