@@ -56,4 +56,4 @@ export function metrics(exc: Exception[], runDate: string) {
 }
 
 export const SEVRANK: Record<string, number> = { Urgent: 0, High: 1, Medium: 2, Low: 3 };
-export const SYS_PAL = ["var(--accent)", "var(--brand-2)", "var(--teal)", "var(--ok)", "var(--high)", "var(--med)"];
+export const SYS_PAL = ["#12934A", "#2563EB", "#F59E0B", "#DC2626", "#7C3AED", "#0891B2", "#DB2777", "#65A30D", "#78350F", "#475569"];

@@ -30,12 +30,6 @@ export function Dashboard({ data, drillTo }: { data: Bootstrap; drillTo: (label:
     <section className="view active">
       <div className="page-head">
         <h1>Reporting Dashboard</h1>
-        <p>
-          Wonder Group has no central ERP. A synthetic <b>unified inventory ledger</b> plus a <b>purchase-order (PO) table</b> in
-          BigQuery serve as the sub-ledger Accounting uses to book the general ledger at month-end. Each morning a batch job validates
-          the data, flags errors, auto-creates JIRA tickets routed to the right team, tracks turnaround against SLA, spots recurring
-          errors, and <b>auto-closes</b> tickets once Data Engineering fixes the underlying table. Click any tile or chart to drill in.
-        </p>
       </div>
       <div className="scroll-pad">
         <div className="kpi-row">

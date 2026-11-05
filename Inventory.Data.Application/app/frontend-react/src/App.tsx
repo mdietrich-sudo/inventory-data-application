@@ -136,8 +136,8 @@ export function App() {
     return () => document.removeEventListener("keydown", h);
   }, []);
 
-  if (err) return <div style={{ padding: 24, color: "#f88" }}>Failed to load: {err}<br />Is the backend running on :8000?</div>;
-  if (!data) return <div style={{ padding: 24, color: "#9aa" }}>Loading console…</div>;
+  if (err) return <div style={{ padding: 24, color: "var(--crit)" }}>Failed to load: {err}<br />Is the backend running on :8000?</div>;
+  if (!data) return <div style={{ padding: 24, color: "var(--text-faint)" }}>Loading console…</div>;
 
   const m = metrics(data.exceptions, data.meta.runDate);
   const openException = openPk != null ? data.exceptions.find((e) => e.pk === openPk) || null : null;
@@ -145,7 +145,7 @@ export function App() {
   return (
     <div className="app">
       <div className="brand">
-        <div className="logo">W</div>
+        <img className="logo" src="/apple-touch-icon.png" alt="Wonder" />
         <div><div className="name">Wonder DQ Console</div><div className="sub">Inventory Data-Quality</div></div>
       </div>
 
@@ -193,11 +193,11 @@ export function App() {
         <div className="update-banner" role="status" style={{
           position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 1000,
           display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: 8,
-          background: "#1f6feb", color: "#fff", boxShadow: "0 6px 20px rgba(0,0,0,.35)", fontSize: 13,
+          background: "var(--accent)", color: "#fff", boxShadow: "0 6px 20px rgba(35,31,32,.25)", fontSize: 13,
         }}>
           <span>New validation data for <b>{newRunDate}</b> is available.</span>
           <button className="btn sm" onClick={refreshToLatest}
-            style={{ background: "#fff", color: "#1f6feb", border: "none", fontWeight: 600 }}>↻ Refresh</button>
+            style={{ background: "#fff", color: "var(--accent)", border: "none", fontWeight: 600 }}>↻ Refresh</button>
           <button onClick={dismissNewRun} aria-label="Dismiss"
             style={{ background: "transparent", color: "#fff", border: "none", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>✕</button>
         </div>
@@ -249,7 +249,6 @@ export function App() {
           </div>
         </div>
       )}
-      <div className="proto-banner">PROTOTYPE · <b>React console</b> · live API + validation engine</div>
     </div>
   );
 }

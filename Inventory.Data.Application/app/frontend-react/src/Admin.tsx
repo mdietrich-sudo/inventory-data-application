@@ -157,10 +157,10 @@ function RuleEditor({ rule, data, refresh }: {
     <div id="rule-form">
       {plain && (
         <div style={{ marginBottom: 12, padding: "9px 11px", background: "var(--surface-3)",
-                      border: "1px solid var(--line)", borderLeft: "3px solid var(--accent, #4f7cff)",
+                      border: "1px solid var(--line)", borderLeft: "3px solid var(--accent, #12934A)",
                       borderRadius: 6 }}>
           <div className="hint" style={{ marginBottom: 3 }}>What this checks</div>
-          <div style={{ color: "#c8d3ec", fontSize: 12.5, lineHeight: 1.45 }}>{plain}</div>
+          <div style={{ color: "var(--text-dim)", fontSize: 12.5, lineHeight: 1.45 }}>{plain}</div>
         </div>
       )}
       <FormRow label="Rule name"><input type="text" value={name} onChange={(e) => setName(e.target.value)} /></FormRow>
@@ -180,7 +180,7 @@ function RuleEditor({ rule, data, refresh }: {
       </FormRow>
       <FormRow label="Reference SQL">
         <textarea rows={16} value={rule.expression} readOnly
-          style={{ width: "100%", background: "var(--surface-3)", border: "1px solid var(--line)", color: "#9fb0d0", borderRadius: 6, padding: 8, fontFamily: "var(--mono)", fontSize: 11, whiteSpace: "pre" }} />
+          style={{ width: "100%", background: "var(--surface-3)", border: "1px solid var(--line)", color: "var(--text-dim)", borderRadius: 6, padding: 8, fontFamily: "var(--mono)", fontSize: 11, whiteSpace: "pre" }} />
       </FormRow>
       <div className="muted-note">Read-only — the live query logic lives in <span className="mono">bq_finder.py</span>. To change $ thresholds, use the Facility threshold bands editor below.</div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
