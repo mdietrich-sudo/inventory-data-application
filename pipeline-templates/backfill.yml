@@ -59,6 +59,22 @@ steps:
       RunAsPreJob: false
 
   # ============================================================
+  # Diagnostic: list what secret NAMES actually exist in this vault (never values) - so a missing/
+  # misnamed secret shows up here instead of as an opaque JSONDecodeError further down.
+  # ============================================================
+  - task: AzureCLI@2
+    displayName: "List Key Vault Secret Names"
+    inputs:
+      azureSubscription: "${{ parameters.azureSubscription }}"
+      scriptType: "bash"
+      scriptLocation: "inlineScript"
+      addSpnToEnvironment: false
+      inlineScript: |
+        set -euo pipefail
+        echo "Vault: ${{ parameters.keyVaultName }}"
+        az keyvault secret list --vault-name "${{ parameters.keyVaultName }}" --query "[].name" -o tsv
+
+  # ============================================================
   # Python (same workaround as deploy.yml - UsePythonVersion@0 can't run on this agent)
   # ============================================================
   - bash: |
