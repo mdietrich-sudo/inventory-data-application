@@ -16,9 +16,9 @@ from .. import reference
 
 log = logging.getLogger("wonder.jira")
 
-# Map our severity model onto Jira's priority scheme. Jira now has a 1:1 set
-# (Urgent / High / Medium / Low), so the mapping is identity.
-SEVERITY_TO_PRIORITY = {"Urgent": "Urgent", "High": "High", "Medium": "Medium", "Low": "Low"}
+# Map our severity model onto the client's Jira priority scheme. High/Medium/Low match our
+# names 1:1; the client's site calls our top severity "Critical" instead of "Urgent".
+SEVERITY_TO_PRIORITY = {"Urgent": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"}
 
 
 def _adf(text: str) -> dict:
