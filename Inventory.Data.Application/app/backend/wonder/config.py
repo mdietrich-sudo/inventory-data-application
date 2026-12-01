@@ -103,8 +103,10 @@ class Settings(BaseSettings):
     gcp_wif_audience: Optional[str] = None
     # SA to impersonate, e.g. inventory-dq-ro-sa@won-inventory-dq.iam.gserviceaccount.com
     gcp_wif_service_account: Optional[str] = None
-    # The Entra "resource" the managed-identity token is requested for. Must match the provider's
-    # allowed audience (commonly api://AzureADTokenExchange or an app registration's App ID URI).
+    # The Entra "resource" the managed-identity token is requested for (api://AzureADTokenExchange).
+    # NOTE: the issued v2.0 token's `aud` claim is that resource's app GUID, not the URI (verified on
+    # dev 2026-12-01: aud=fb60f99c-7a34-4190-8149-302f77469936), so the GCP provider's
+    # allowed_audiences must list the GUID. Issuer is login.microsoftonline.com/<tenant>/v2.0.
     azure_mi_token_resource: Optional[str] = None
     # Only for a USER-assigned managed identity; leave unset for the system-assigned one.
     azure_mi_client_id: Optional[str] = None
