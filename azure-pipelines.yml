@@ -121,6 +121,12 @@ stages:
                     # deploy.
                     manageAppSettingsViaTerraform: true
 
+                    # Keyless BigQuery (WIF): this env's user-assigned identity id-inv-data-dev. Still on
+                    # gcpAuthMode "default" until platform finishes DS-305 WIF; to switch, add
+                    # gcpAuthMode: "azure_wif", gcpWifAudience: "<provider>", and
+                    # bqJobProject: "won-inventory-dq".
+                    azureMiClientId: "08e6ee91-d4b7-446d-81dd-defae68700de"
+
 # ============================================================
 # Backfill Develop (manual, one-off: checks BigQuery access then runs a single-day backfill)
 # ============================================================
@@ -212,6 +218,12 @@ stages:
                     # deploy.
                     manageAppSettingsViaTerraform: true
 
+                    # Keyless BigQuery (WIF): this env's user-assigned identity id-inv-data-qa. Still on
+                    # gcpAuthMode "default" until platform finishes DS-305 WIF; to switch, add
+                    # gcpAuthMode: "azure_wif", gcpWifAudience: "<provider>", and
+                    # bqJobProject: "won-inventory-dq".
+                    azureMiClientId: "641f71b3-12b7-49d8-8327-7e652556004c"
+
 # ============================================================
 # Production
 # ============================================================
@@ -264,3 +276,9 @@ stages:
                     # values for the same keys, or they'd clobber the references on every
                     # deploy.
                     manageAppSettingsViaTerraform: true
+
+                    # Keyless BigQuery (WIF): this env's user-assigned identity id-inv-data-prod. Still on
+                    # gcpAuthMode "default" until platform finishes DS-305 WIF; to switch, add
+                    # gcpAuthMode: "azure_wif", gcpWifAudience: "<provider>", and
+                    # bqJobProject: "won-inventory-dq".
+                    azureMiClientId: "f7329202-e93d-4dda-8850-35206c07e127"

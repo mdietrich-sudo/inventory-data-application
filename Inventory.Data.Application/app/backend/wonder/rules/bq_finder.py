@@ -751,7 +751,7 @@ def _build_missing_uom_conversion_sql(backfill: bool, lookback: int, cap: int) -
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
     po_proj = settings.bq_po_project or settings.gcp_project
-    cat = f"{proj}.{settings.bq_catalog_dataset}.{settings.bq_products_table}"
+    cat = f"{settings.bq_catalog_project}.{settings.bq_catalog_dataset}.{settings.bq_products_table}"
     date_filter = ("AND DATE(po_date_utc) = @run_date" if not backfill else
                    f"AND DATE(po_date_utc) <= @run_date "
                    f"AND po_date_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
@@ -826,8 +826,7 @@ def recheck_missing_uom_conversion(ds, pairs):
     if not pairs:
         return {}
     bq = ds._bq
-    proj = settings.gcp_project
-    cat = f"{proj}.{settings.bq_catalog_dataset}.{settings.bq_products_table}"
+    cat = f"{settings.bq_catalog_project}.{settings.bq_catalog_dataset}.{settings.bq_products_table}"
     keys = ["%s~~%s" % (c, s) for (c, s) in pairs if c is not None and s is not None]
     if not keys:
         return {}

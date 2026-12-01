@@ -5,6 +5,7 @@ BigQuery / Jira slots, and the same validation loop runs against the real servic
 With the defaults below it runs fully offline against bundled fixtures.
 """
 from typing import Optional
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -63,9 +64,15 @@ class Settings(BaseSettings):
     # The PO table now lives in its own GCP project (silver), separate from the ledger's (gold), though
     # both still share bq_dataset. Falls back to gcp_project when unset, so a single-project config
     # (local/dev with both tables in one project) still works without setting this.
-    bq_po_project: Optional[str] = None
-    # Supply-chain product/UoM catalog (same project, different dataset) — the master unit-conversion
-    # source used by PO-06. hdr_product_sku = PO consumable_sku; vendor_product_skus = PO supplier_sku.
+    # Env name is GCP_PO_PROJECT everywhere it's set (.env, pipeline, Terraform); BQ_PO_PROJECT
+    # also accepted. Without the alias the field read only BQ_PO_PROJECT, so GCP_PO_PROJECT was
+    # silently ignored and PO queries fell back to gold, where the PO table doesn't exist.
+    bq_po_project: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("gcp_po_project", "bq_po_project"))
+    # Supply-chain product/UoM catalog — the master unit-conversion source used by PO-06.
+    # hdr_product_sku = PO consumable_sku; vendor_product_skus = PO supplier_sku. Lives in its own
+    # project: it was NOT moved to gold with the ledger (verified 2026-12-01, a view in dw-prod-brd).
+    bq_catalog_project: str = "wonder-dw-prod-brd"
     bq_catalog_dataset: str = "supply_chain_catalog"
     bq_products_table: str = "wonder_products"
     google_application_credentials: Optional[str] = None  # path to read-only SA key
@@ -76,6 +83,31 @@ class Settings(BaseSettings):
     # ERP standard-cost source (Dynamics), cross-project; ITEMID = consumable_sku. See SCHEMA_NOTES.md.
     erp_project: str = "wonder-raw-prod"
     erp_dataset: str = "erp_prod_batch"
+    # Project that query JOBS run in and are billed to, separate from the projects the tables live in
+    # (every query names its tables fully as project.dataset.table). Wonder grants the app's SA
+    # `WonderDWJob` (bigquery.jobs.create) only on its own project, won-inventory-dq, and read-only
+    # `WonderDWReader` on the datasets it reads, so with that SA this must be "won-inventory-dq".
+    # Unset (or empty) = gcp_project, which is the old single-project behaviour.
+    bq_job_project: Optional[str] = None
+
+    # --- GCP auth mode ---
+    # "default":   GOOGLE_SERVICE_ACCOUNT_JSON if set, else ADC (gcloud / GOOGLE_APPLICATION_CREDENTIALS).
+    #              For local dev without a key, use ADC impersonating the app SA:
+    #              gcloud auth application-default login --impersonate-service-account=<gcp_wif_service_account>
+    # "azure_wif": keyless. Azure App Service managed identity token -> Google STS (Workload Identity
+    #              Federation) -> impersonate gcp_wif_service_account. Needs the three GCP_WIF_*/AZURE_MI_TOKEN_RESOURCE settings below and
+    #              the App Service's system-assigned (or user-assigned) managed identity turned on.
+    gcp_auth_mode: str = "default"
+    # Full provider resource name, from the platform team's WIF pool/provider:
+    # //iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+    gcp_wif_audience: Optional[str] = None
+    # SA to impersonate, e.g. inventory-dq-ro-sa@won-inventory-dq.iam.gserviceaccount.com
+    gcp_wif_service_account: Optional[str] = None
+    # The Entra "resource" the managed-identity token is requested for. Must match the provider's
+    # allowed audience (commonly api://AzureADTokenExchange or an app registration's App ID URI).
+    azure_mi_token_resource: Optional[str] = None
+    # Only for a USER-assigned managed identity; leave unset for the system-assigned one.
+    azure_mi_client_id: Optional[str] = None
 
     # --- Jira Cloud (only used when ticket_sink=jira) ---
     jira_base_url: Optional[str] = None      # https://your-org.atlassian.net

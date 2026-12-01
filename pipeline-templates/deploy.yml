@@ -48,6 +48,46 @@ parameters:
     type: string
     default: "int_ledger_purchase_orders"
 
+  # Project BigQuery query jobs run in and bill to (tables stay fully qualified on gold/silver/raw).
+  # Empty = GCP_PROJECT (old behaviour). Set to "won-inventory-dq" when switching to the
+  # inventory-dq-ro-sa identity, which holds WonderDWJob (bigquery.jobs.create) only there.
+  - name: bqJobProject
+    type: string
+    default: ""
+
+  # GCP auth (see app/backend/wonder/datasource/gcp_auth.py). Non-secret, so set in "Configure
+  # App Service" like the BigQuery settings. "default" = current key JSON / ADC path, unchanged.
+  # "azure_wif" = keyless: the App Service's user-assigned managed identity -> Google Workload
+  # Identity Federation -> impersonate gcpWifServiceAccount. Flip only once platform has created
+  # the WIF provider (gcpWifAudience) and bound this env's identity on the SA, and set
+  # bqJobProject to "won-inventory-dq" at the same time.
+  - name: gcpAuthMode
+    type: string
+    default: "default"
+    values: ["default", "azure_wif"]
+
+  # Full provider resource name from platform:
+  # //iam.googleapis.com/projects/<NUM>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+  - name: gcpWifAudience
+    type: string
+    default: ""
+
+  - name: gcpWifServiceAccount
+    type: string
+    default: "inventory-dq-ro-sa@won-inventory-dq.iam.gserviceaccount.com"
+
+  # Entra resource the managed-identity token is requested for; must match the WIF provider's
+  # allowed audience.
+  - name: azureMiTokenResource
+    type: string
+    default: "api://AzureADTokenExchange"
+
+  # Client ID of this env's user-assigned identity (id-inv-data-<env>). Required: with only a
+  # user-assigned identity, the token request must name it.
+  - name: azureMiClientId
+    type: string
+    default: ""
+
 steps:
   - checkout: none
 
@@ -259,6 +299,12 @@ steps:
             BQ_DATASET="${{ parameters.bqDataset }}" \
             BQ_LEDGER_TABLE="${{ parameters.bqLedgerTable }}" \
             BQ_PO_TABLE="${{ parameters.bqPoTable }}" \
+            BQ_JOB_PROJECT="${{ parameters.bqJobProject }}" \
+            GCP_AUTH_MODE="${{ parameters.gcpAuthMode }}" \
+            GCP_WIF_AUDIENCE="${{ parameters.gcpWifAudience }}" \
+            GCP_WIF_SERVICE_ACCOUNT="${{ parameters.gcpWifServiceAccount }}" \
+            AZURE_MI_TOKEN_RESOURCE="${{ parameters.azureMiTokenResource }}" \
+            AZURE_MI_CLIENT_ID="${{ parameters.azureMiClientId }}" \
           --output none
 
   # ============================================================
