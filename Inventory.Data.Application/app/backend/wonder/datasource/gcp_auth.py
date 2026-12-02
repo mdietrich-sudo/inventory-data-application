@@ -135,14 +135,18 @@ def check() -> int:
         except Exception as e:  # report every failure, not just the first
             ok = False
             print("FAIL read    %-8s %s: %s" % (label, ref, e))
-    try:
-        cfg = bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
-        job = client.query("SELECT 1 FROM `%s` LIMIT 1" % refs[0][1], job_config=cfg)
-        print("OK   jobs    dry run in %s (nothing billed; a real run would scan %s bytes)"
-              % (jp, format(job.total_bytes_processed or 0, ",")))
-    except Exception as e:
-        ok = False
-        print("FAIL jobs    dry run in %s: %s" % (jp, e))
+    # get_table only reads metadata, which succeeds on a VIEW even when its underlying tables are not
+    # readable (e.g. wonder_products, a view over wonder-raw-prod.kafka). A dry-run query checks access
+    # to every table a view resolves to, so dry-run each ref, not just the ledger. Nothing is billed.
+    cfg = bigquery.QueryJobConfig(dry_run=True, use_query_cache=False)
+    for label, ref in refs:
+        try:
+            job = client.query("SELECT 1 FROM `%s` LIMIT 1" % ref, job_config=cfg)
+            print("OK   query   %-8s dry run in %s (a real run would scan %s bytes)"
+                  % (label, jp, format(job.total_bytes_processed or 0, ",")))
+        except Exception as e:
+            ok = False
+            print("FAIL query   %-8s dry run in %s: %s" % (label, jp, e))
     return 0 if ok else 1
 
 
