@@ -121,10 +121,11 @@ stages:
                     # deploy.
                     manageAppSettingsViaTerraform: true
 
-                    # Keyless BigQuery (WIF): this env's user-assigned identity id-inv-data-dev. Still on
-                    # gcpAuthMode "default" until platform finishes DS-305 WIF; to switch, add
-                    # gcpAuthMode: "azure_wif", gcpWifAudience: "<provider>", and
-                    # bqJobProject: "won-inventory-dq".
+                    # Keyless BigQuery (WIF): this env's user-assigned identity id-inv-data-dev.
+                    # DS-305 WIF cutover (dev only until QA/prod follow).
+                    gcpAuthMode: "azure_wif"
+                    gcpWifAudience: "//iam.googleapis.com/projects/813039895811/locations/global/workloadIdentityPools/inventory-dq-azure-wif-pool/providers/inventory-dq-azure-entra"
+                    bqJobProject: "won-inventory-dq"
                     azureMiClientId: "08e6ee91-d4b7-446d-81dd-defae68700de"
 
 # ============================================================
