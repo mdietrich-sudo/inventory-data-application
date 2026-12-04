@@ -14,9 +14,16 @@ Verify on the box (App Service SSH console) without running validation or touchi
 
 It fetches table metadata for the ledger and PO tables (no scan) and dry-runs a query in the
 job project (checks bigquery.jobs.create there; dry runs are free).
+
+Add --select1 to also run REAL queries: a bare `SELECT 1` (proves auth + job creation end to end),
+then `SELECT 1 FROM <table> LIMIT 1` per table (proves the SA can actually read each one). SELECT 1
+references no columns, so these scan ~0 bytes on tables; the report prints the billed bytes.
+
+    python -m wonder.datasource.gcp_auth --select1
 """
 import json
 import os
+import sys
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -109,8 +116,8 @@ class AzureManagedIdentitySupplier(identity_pool.SubjectTokenSupplier):
                 "Azure managed identity response had no access_token") from e
 
 
-def check() -> int:
-    """Auth smoke test: table metadata + a dry-run query. Returns a process exit code."""
+def check(select1: bool = False) -> int:
+    """Auth smoke test: table metadata + a dry-run query (+ real SELECT 1s). Returns an exit code."""
     from google.cloud import bigquery
     creds = build_credentials()
     jp = job_project()
@@ -147,8 +154,27 @@ def check() -> int:
         except Exception as e:
             ok = False
             print("FAIL query   %-8s dry run in %s: %s" % (label, jp, e))
+    if select1:
+        ok = _select1(client, refs, jp) and ok
     return 0 if ok else 1
 
 
+def _select1(client, refs, jp) -> bool:
+    """Run real (non-dry) queries: bare SELECT 1, then SELECT 1 FROM each table LIMIT 1."""
+    ok = True
+    queries = [("bare", "SELECT 1", "SELECT 1")] + [
+        (label, ref, "SELECT 1 FROM `%s` LIMIT 1" % ref) for label, ref in refs]
+    for label, shown, sql in queries:
+        try:
+            job = client.query(sql)
+            rows = list(job.result())
+            print("OK   select1 %-8s %s -> %s row(s), %s bytes billed"
+                  % (label, shown, len(rows), format(job.total_bytes_billed or 0, ",")))
+        except Exception as e:
+            ok = False
+            print("FAIL select1 %-8s %s: %s" % (label, shown, e))
+    return ok
+
+
 if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(check())
+    raise SystemExit(check(select1="--select1" in sys.argv[1:]))

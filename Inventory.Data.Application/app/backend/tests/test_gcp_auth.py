@@ -135,3 +135,41 @@ def test_wif_off_azure_gives_clear_error(wif, monkeypatch):
 def test_wif_identity_endpoint_error_surfaces(wif):
     with pytest.raises(exceptions.RefreshError, match="HTTP 400.*invalid_resource"):
         gcp_auth.build_credentials().refresh(_FakeTransport(mi_status=400))
+
+
+def test_select1_runs_real_queries_per_table(monkeypatch, capsys):
+    ran = []
+
+    class Job:
+        total_bytes_billed = 0
+
+        def result(self):
+            return [(1,)]
+
+    class Client:
+        def query(self, sql, job_config=None):
+            ran.append(sql)
+            return Job()
+
+    refs = [("ledger", "p.d.t1"), ("po", "p.d.t2")]
+    assert gcp_auth._select1(Client(), refs, "jp") is True
+    assert ran == ["SELECT 1", "SELECT 1 FROM `p.d.t1` LIMIT 1", "SELECT 1 FROM `p.d.t2` LIMIT 1"]
+    assert capsys.readouterr().out.count("OK   select1") == 3
+
+
+def test_select1_reports_failure_per_table(capsys):
+    class Client:
+        def query(self, sql, job_config=None):
+            if "t2" in sql:
+                raise RuntimeError("403 denied")
+
+            class Job:
+                total_bytes_billed = 0
+
+                def result(self):
+                    return [(1,)]
+            return Job()
+
+    assert gcp_auth._select1(Client(), [("a", "p.d.t1"), ("b", "p.d.t2")], "jp") is False
+    out = capsys.readouterr().out
+    assert "OK   select1 a" in out and "FAIL select1 b" in out
