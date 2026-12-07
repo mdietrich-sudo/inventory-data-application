@@ -13,7 +13,15 @@ from .api.routes import router
 # In dev there is no build — use the Vite dev server on :5173 (it proxies /api here); :8000 is API-only.
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "static"
 
-app = FastAPI(title="Wonder Inventory Data-Quality Console", version="0.1.0")
+# FastAPI's built-in OpenTelemetry switches itself on whenever a global OTel provider exists. On App
+# Service, Application Insights installs one with an older opentelemetry API, and FastAPI's call into it
+# raised a TypeError on every request: every URL, /api/health included, returned 500 (dev, Dec 2026).
+# Keep it off. Azure's own instrumentation still collects request telemetry.
+app = FastAPI(
+    title="Wonder Inventory Data-Quality Console",
+    version="0.1.0",
+    telemetry={"tracing": False, "metrics": False, "logs": False},
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.cors_origins] if settings.cors_origins != "*" else ["*"],
