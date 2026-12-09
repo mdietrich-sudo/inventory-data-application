@@ -140,6 +140,8 @@ export function App() {
   if (!data) return <div style={{ padding: 24, color: "var(--text-faint)" }}>Loading console…</div>;
 
   const m = metrics(data.exceptions, data.meta.runDate);
+  // Badge = tickets the latest validation run auto-closed (the page itself lists every closed ticket).
+  const closedLastRun = data.exceptions.filter((e) => e.autoClosed && e.resolved === data.meta.runDate).length;
   const openException = openPk != null ? data.exceptions.find((e) => e.pk === openPk) || null : null;
 
   return (
@@ -158,7 +160,7 @@ export function App() {
         <div className="nav-section">Workspace</div>
         <NavItem active={view === "dashboard"} onClick={() => goTo("dashboard")} icon="▦" label="Reporting Dashboard" />
         <NavItem active={view === "workbench"} onClick={() => goTo("workbench")} icon="▤" label="Exception Workbench" badge={m.open} />
-        <NavItem active={view === "closed"} onClick={() => goTo("closed")} icon="✓" label="Closed / Resolved" badge={data.exceptions.length - m.open} />
+        <NavItem active={view === "closed"} onClick={() => goTo("closed")} icon="✓" label="Closed / Resolved" badge={closedLastRun} />
         <NavItem active={view === "sla"} onClick={() => goTo("sla")} icon="◷" label="Turnaround / SLA" />
         <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />
         <div className="grow" />
