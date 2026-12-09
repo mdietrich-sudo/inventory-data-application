@@ -349,7 +349,7 @@ table.grid .mono { font-family: var(--mono); font-size: 11.5px; }
   position: fixed; top: 44px; left: 212px; right: 0; bottom: 0; z-index: 90;
   background: var(--bg); display: flex; flex-direction: column;
 }
-.drawer-head { padding: 16px 28px; border-bottom: 1px solid var(--line); background: var(--surface); display: flex; align-items: flex-start; gap: 12px; }
+.drawer-head { padding: 14px 28px; align-items: center; border-bottom: 1px solid var(--line); background: var(--surface); display: flex; align-items: flex-start; gap: 12px; }
 .drawer-head .x { margin-left: auto; white-space: nowrap; flex: 0 0 auto; }
 .drawer-title { font-family: var(--mono); font-size: 17px; font-weight: 700; }
 .drawer-sub { color: var(--text-dim); font-size: 12.5px; margin-top: 5px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -363,6 +363,14 @@ table.grid .mono { font-family: var(--mono); font-size: 11.5px; }
 
 .drawer .section { margin-bottom: 0; min-width: 0; }
 .drawer .section.wide { grid-column: 1 / -1; }
+
+/* Summary cards at the top of the detail page */
+.summary-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 12px; }
+.sum-card { background: var(--surface); border: 1px solid #CFC2AA; border-radius: 8px; padding: 12px 16px; min-width: 0; }
+.sum-lbl { font-size: 11.5px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-faint); font-weight: 600; }
+.sum-val { margin-top: 6px; font-size: 18px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.sum-val .pill, .sum-val .status { font-size: 14px; padding: 3px 12px; }
+.sum-val .jira-link { font-size: 17px; font-weight: 600; }
 .drawer .section h3 { font-size: 12px; margin-bottom: 10px; color: var(--text-dim); }
 .drawer .tip { font-size: 12px; }
 .drawer .table-scroll { overflow-x: auto; }

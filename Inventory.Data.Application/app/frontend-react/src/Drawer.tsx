@@ -48,10 +48,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
     if (isXfer) getTransferBreakdown(exc.pk).then(setXbd).catch(() => setXbd({ available: false }));
   }, [exc.pk]);
 
-  const since: string[] = [];
-  if (exc.created) since.push("began " + exc.created);
-  if (exc.detectedOn && exc.detectedOn !== exc.created) since.push("detected " + exc.detectedOn);
-  if (exc.lastReceipt) since.push("last receipt " + exc.lastReceipt);
+  const days = (n: number) => (n === 1 ? "1 day" : n + " days");
 
   const jira = jiraUrl(data.meta, exc.jira);
   const handed = !!(exc.currentHolder && exc.currentHolder !== exc.primaryOwner);
@@ -73,20 +70,28 @@ export function Drawer({ data, exc, onClose, refresh }: {
     <>
       <aside className="drawer" role="dialog" aria-label="Exception detail">
         <div className="drawer-head">
-          <div>
-            <div className="drawer-title">{exc.id} · {meta?.label || exc.errorType}</div>
-            <div className="drawer-sub">
-              {sevPill(exc.severity)}{statusPill(exc.jiraStatus)}
-              <span className="tag">{exc.facility} · {exc.system}</span>
-              {jira ? <a className="jira-link" href={jira} target="_blank">{exc.jira}</a> : <span className="tip">{exc.jira}</span>}
-              <span className="tip">Age {exc.age}d / {exc.slaTarget}d SLA · {exc.withinSla ? "within SLA" : "BREACHING"}</span>
-              {since.length > 0 && <span className="tip">{since.join(" · ")}</span>}
-            </div>
-          </div>
+          <div className="drawer-title">{exc.id} · {meta?.label || exc.errorType}</div>
           <button className="btn ghost sm x" onClick={onClose}>← Back to workbench</button>
         </div>
 
         <div className="drawer-body">
+          {/* At-a-glance summary: what used to be the small pills under the title */}
+          <div className="section wide">
+            <div className="summary-cards">
+              <div className="sum-card"><div className="sum-lbl">Status</div><div className="sum-val">{statusPill(exc.jiraStatus)}</div></div>
+              <div className="sum-card"><div className="sum-lbl">Severity</div><div className="sum-val">{sevPill(exc.severity)}</div></div>
+              <div className="sum-card"><div className="sum-lbl">Age</div><div className="sum-val">{days(exc.age)}</div></div>
+              <div className="sum-card"><div className="sum-lbl">SLA target</div><div className="sum-val">{exc.slaTarget === 0 ? "Same day" : days(exc.slaTarget)}</div></div>
+              <div className="sum-card"><div className="sum-lbl">Facility</div><div className="sum-val">{exc.facility}</div></div>
+              <div className="sum-card"><div className="sum-lbl">System</div><div className="sum-val">{exc.system}</div></div>
+              <div className="sum-card"><div className="sum-lbl">Jira ticket</div><div className="sum-val">
+                {jira ? <a className="jira-link" href={jira} target="_blank">{exc.jira} ↗</a> : exc.jira || "—"}</div></div>
+              {exc.created && <div className="sum-card"><div className="sum-lbl">Began</div><div className="sum-val">{exc.created}</div></div>}
+              {exc.detectedOn && exc.detectedOn !== exc.created && <div className="sum-card"><div className="sum-lbl">Detected</div><div className="sum-val">{exc.detectedOn}</div></div>}
+              {exc.lastReceipt && <div className="sum-card"><div className="sum-lbl">Last receipt</div><div className="sum-val">{exc.lastReceipt}</div></div>}
+            </div>
+          </div>
+
           {/* Offending snapshot */}
           <div className="section">
             <h3>Offending {humanizeKey(exc.table)} snapshot</h3>
