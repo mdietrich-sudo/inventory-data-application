@@ -7,6 +7,20 @@ import { sevPill, statusPill } from "./Workbench";
 const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "resolution"]);
 const STATUS_OPTS = ["Open", "In Progress", "In Review", "Resolved"];
 
+// Layout trial (feature/exception-detail-layout): the same detail content in three shells, switchable
+// from the header and remembered per browser, so the team can pick one before the others are removed.
+type DetailLayout = "side" | "bottom" | "page";
+const LAYOUT_KEY = "dq.detailLayout";
+const LAYOUTS: { id: DetailLayout; label: string; title: string }[] = [
+  { id: "side", label: "Side", title: "Panel on the right (current)" },
+  { id: "bottom", label: "Bottom", title: "Wide sheet from the bottom" },
+  { id: "page", label: "Full page", title: "Cover the workbench" },
+];
+function savedLayout(): DetailLayout {
+  const v = localStorage.getItem(LAYOUT_KEY);
+  return v === "side" || v === "bottom" || v === "page" ? v : "bottom";
+}
+
 function fmtVal(v: any, unit?: string): string {
   if (v == null) return "—";
   if (unit === "$") return "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -35,6 +49,8 @@ export function Drawer({ data, exc, onClose, refresh }: {
   const [bd, setBd] = useState<any>(null);
   const [xbd, setXbd] = useState<any>(null);
   const [noteText, setNoteText] = useState("");
+  const [layout, setLayout] = useState<DetailLayout>(savedLayout);
+  const pickLayout = (l: DetailLayout) => { setLayout(l); localStorage.setItem(LAYOUT_KEY, l); };
   const isReceipt = exc.errorType === "PO_OVER_RECEIPT" || exc.errorType === "PO_IMPLAUSIBLE_QTY";
   const isXfer = exc.rule.startsWith("XFER");
 
@@ -71,8 +87,8 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
   return (
     <>
-      <div className="drawer-scrim show" onClick={onClose} />
-      <aside className={"drawer show" + (isXfer ? " drawer-xfer" : "")} role="dialog" aria-label="Exception detail">
+      {layout !== "page" && <div className="drawer-scrim show" onClick={onClose} />}
+      <aside className={"drawer show layout-" + layout + (isXfer && layout === "side" ? " drawer-xfer" : "")} role="dialog" aria-label="Exception detail">
         <div className="drawer-head">
           <div>
             <div className="drawer-title">{exc.id} · {meta?.label || exc.errorType}</div>
@@ -84,7 +100,13 @@ export function Drawer({ data, exc, onClose, refresh }: {
               {since.length > 0 && <span className="tip">{since.join(" · ")}</span>}
             </div>
           </div>
-          <button className="btn ghost sm x" onClick={onClose}>✕ Esc</button>
+          <div className="layout-switch x" role="group" aria-label="Detail layout">
+            {LAYOUTS.map((l) => (
+              <button key={l.id} className={layout === l.id ? "on" : ""} title={l.title} aria-pressed={layout === l.id}
+                onClick={() => pickLayout(l.id)}>{l.label}</button>
+            ))}
+          </div>
+          <button className="btn ghost sm" onClick={onClose}>{layout === "page" ? "← Back to workbench" : "✕ Esc"}</button>
         </div>
 
         <div className="drawer-body">
@@ -101,7 +123,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
           {/* Correction applied — what the data looks like now that it auto-closed */}
           {snap.resolution && (
-            <div className="section">
+            <div className="section wide">
               <h3>✔ Correction applied{exc.resolved ? " · resolved " + exc.resolved : ""}</h3>
               <div className="tip" style={{ marginBottom: 8 }}>{snap.resolution.summary}</div>
               {(snap.resolution.fields || []).length > 0 && (
@@ -123,7 +145,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
           {/* Why this flagged — full breakdown */}
           {isReceipt && (
-            <div className="section">
+            <div className="section wide">
               <h3>Why this flagged — contributing records</h3>
               <Breakdown bd={bd} />
             </div>
@@ -131,7 +153,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
           {/* Transfer order comparison — every Out row, then every In row */}
           {isXfer && (
-            <div className="section">
+            <div className="section wide">
               <h3>Transfer order comparison — Out vs In</h3>
               <TransferBreakdown bd={xbd} />
             </div>

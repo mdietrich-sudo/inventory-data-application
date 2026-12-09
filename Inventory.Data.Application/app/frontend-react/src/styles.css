@@ -361,6 +361,33 @@ table.grid .mono { font-family: var(--mono); font-size: 11.5px; }
 .dr-statuswrap { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-faint); }
 .dr-status { min-width: 110px; }
 
+/* Layout trial: bottom sheet and full page (see DetailLayout in Drawer.tsx). Both lay the sections
+   out side by side; tables (.section.wide) span the full width. */
+.layout-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: 0 0 auto; }
+.layout-switch button { background: var(--surface-2); border: 0; border-right: 1px solid var(--line); color: var(--text-dim);
+  padding: 4px 9px; font-size: 11px; cursor: pointer; font-family: inherit; }
+.layout-switch button:last-child { border-right: 0; }
+.layout-switch button:hover { background: var(--surface-3); }
+.layout-switch button.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+
+.drawer.layout-bottom {
+  top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: none; height: 62vh;
+  border-left: 0; border-top: 1px solid var(--line); border-radius: 12px 12px 0 0;
+  transform: translateY(100%); box-shadow: 0 -16px 40px rgba(0,0,0,.22);
+}
+.drawer.layout-bottom.show { transform: translateY(0); }
+.drawer.layout-page {
+  top: 44px; left: 212px; right: 0; bottom: 0; height: auto; width: auto; max-width: none;
+  border-left: 0; transform: none; box-shadow: none; transition: none; z-index: 90;
+}
+.drawer.layout-bottom .drawer-body, .drawer.layout-page .drawer-body {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px 22px; align-content: start;
+  padding: 16px 20px;
+}
+.drawer.layout-page .drawer-body { padding: 20px 28px; }
+.drawer.layout-bottom .section, .drawer.layout-page .section { margin-bottom: 0; min-width: 0; }
+.drawer .section.wide { grid-column: 1 / -1; }
+
 .section { margin-bottom: 18px; }
 .section h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--text-faint); margin: 0 0 8px; }
 .rule-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
