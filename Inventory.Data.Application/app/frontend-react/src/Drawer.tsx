@@ -7,20 +7,6 @@ import { sevPill, statusPill } from "./Workbench";
 const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "resolution"]);
 const STATUS_OPTS = ["Open", "In Progress", "In Review", "Resolved"];
 
-// Layout trial (feature/exception-detail-layout): the same detail content in three shells, switchable
-// from the header and remembered per browser, so the team can pick one before the others are removed.
-type DetailLayout = "side" | "bottom" | "page";
-const LAYOUT_KEY = "dq.detailLayout";
-const LAYOUTS: { id: DetailLayout; label: string; title: string }[] = [
-  { id: "side", label: "Side", title: "Panel on the right (current)" },
-  { id: "bottom", label: "Bottom", title: "Wide sheet from the bottom" },
-  { id: "page", label: "Full page", title: "Cover the workbench" },
-];
-function savedLayout(): DetailLayout {
-  const v = localStorage.getItem(LAYOUT_KEY);
-  return v === "side" || v === "bottom" || v === "page" ? v : "bottom";
-}
-
 function fmtVal(v: any, unit?: string): string {
   if (v == null) return "—";
   if (unit === "$") return "$" + Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -49,8 +35,6 @@ export function Drawer({ data, exc, onClose, refresh }: {
   const [bd, setBd] = useState<any>(null);
   const [xbd, setXbd] = useState<any>(null);
   const [noteText, setNoteText] = useState("");
-  const [layout, setLayout] = useState<DetailLayout>(savedLayout);
-  const pickLayout = (l: DetailLayout) => { setLayout(l); localStorage.setItem(LAYOUT_KEY, l); };
   const isReceipt = exc.errorType === "PO_OVER_RECEIPT" || exc.errorType === "PO_IMPLAUSIBLE_QTY";
   const isXfer = exc.rule.startsWith("XFER");
 
@@ -87,8 +71,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
   return (
     <>
-      {layout !== "page" && <div className="drawer-scrim show" onClick={onClose} />}
-      <aside className={"drawer show layout-" + layout + (isXfer && layout === "side" ? " drawer-xfer" : "")} role="dialog" aria-label="Exception detail">
+      <aside className="drawer" role="dialog" aria-label="Exception detail">
         <div className="drawer-head">
           <div>
             <div className="drawer-title">{exc.id} · {meta?.label || exc.errorType}</div>
@@ -100,13 +83,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
               {since.length > 0 && <span className="tip">{since.join(" · ")}</span>}
             </div>
           </div>
-          <div className="layout-switch x" role="group" aria-label="Detail layout">
-            {LAYOUTS.map((l) => (
-              <button key={l.id} className={layout === l.id ? "on" : ""} title={l.title} aria-pressed={layout === l.id}
-                onClick={() => pickLayout(l.id)}>{l.label}</button>
-            ))}
-          </div>
-          <button className="btn ghost sm" onClick={onClose}>{layout === "page" ? "← Back to workbench" : "✕ Esc"}</button>
+          <button className="btn ghost sm x" onClick={onClose}>← Back to workbench</button>
         </div>
 
         <div className="drawer-body">
@@ -147,7 +124,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
           {isReceipt && (
             <div className="section wide">
               <h3>Why this flagged — contributing records</h3>
-              <Breakdown bd={bd} />
+              <div className="table-scroll"><Breakdown bd={bd} /></div>
             </div>
           )}
 
@@ -155,7 +132,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
           {isXfer && (
             <div className="section wide">
               <h3>Transfer order comparison — Out vs In</h3>
-              <TransferBreakdown bd={xbd} />
+              <div className="table-scroll"><TransferBreakdown bd={xbd} /></div>
             </div>
           )}
 
@@ -164,16 +141,10 @@ export function Drawer({ data, exc, onClose, refresh }: {
             <h3>Ownership &amp; assignment</h3>
             <div className="kv">
               <div className="k">Primary Owner</div><div className="v">{exc.primaryOwner}  (accountable)</div>
-              <div className="k">Currently With</div><div className="v">{exc.currentHolder} · held {exc.heldDays}d (since {exc.heldSince})</div>
+              <div className="k">Currently With</div><div className="v">{exc.currentHolder}{handed && exc.subAssign?.toTeam ? " (" + exc.subAssign.toTeam + ")" : ""} · held {exc.heldDays}d (since {exc.heldSince})</div>
               <div className="k">Recurrence (30d)</div><div className="v">×{exc.recurrence}</div>
             </div>
-            {handed && exc.subAssign ? (
-              <div className="subassign-box">
-                <div className="sa-head">↳ Handed off to <b>{exc.subAssign.toPerson}{exc.subAssign.toTeam ? " · " + exc.subAssign.toTeam : ""}</b></div>
-                <div className="tip">By {exc.primaryOwner} on {(exc.subAssign.at || "").replace("T", " ").replace("Z", " UTC")} — {exc.primaryOwner} stays primary owner (accountable).</div>
-                <div className="sa-sla">SLA does not reset · current holder {exc.currentHolder} has had it {exc.heldDays} day(s)</div>
-              </div>
-            ) : (
+            {!handed && (
               <div className="tip" style={{ marginTop: 8 }}>Held by the primary owner. Use “Hand off…” to give the work to someone else while staying accountable (SLA doesn’t reset).</div>
             )}
           </div>
