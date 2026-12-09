@@ -584,18 +584,21 @@ def _null_po(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
 
 
 def recheck_null_po(ds, ids):
-    """Whether each open PO-13 ticket's PO row still has a null/blank po — close once populated."""
+    """Whether each open PO-13 ticket's PO row still has a null/blank po — close once populated.
+    Also returns the PO number that now fills it ("po"), for the ticket's correction record."""
     if not ids:
         return {}
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
     po_proj = settings.bq_po_project or settings.gcp_project
-    sql = f"""SELECT CAST(_id AS STRING) AS id, MAX(IF(po IS NULL OR TRIM(po) = '', 1, 0)) AS still_null
+    sql = f"""SELECT CAST(_id AS STRING) AS id, MAX(IF(po IS NULL OR TRIM(po) = '', 1, 0)) AS still_null,
+           MAX(NULLIF(TRIM(po), '')) AS po_now
     FROM `{po_proj}.{dset}.{po}` WHERE CAST(_id AS STRING) IN UNNEST(@ids) GROUP BY id"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ArrayQueryParameter("ids", "STRING", [str(i) for i in ids])])
-    return {r.id: {"missing": bool(r.still_null)} for r in ds.client.query(sql, job_config=cfg).result()}
+    return {r.id: {"missing": bool(r.still_null), "po": r.po_now}
+            for r in ds.client.query(sql, job_config=cfg).result()}
 
 
 def _build_null_po_ledger_sql(backfill: bool, lookback: int, cap: int) -> str:
@@ -654,17 +657,20 @@ def _null_po_ledger(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
 
 def recheck_null_po_ledger(ds, ids):
     """Whether each open PO-01 ticket's ledger row still has a null/blank PO number — close once
-    a PO number has been populated on that row."""
+    a PO number has been populated on that row. Also returns that PO number ("po"), for the
+    ticket's correction record."""
     if not ids:
         return {}
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     led = settings.bq_ledger_table
-    sql = f"""SELECT CAST(id AS STRING) AS id, MAX(IF(ref_order_id IS NULL OR TRIM(ref_order_id) = '', 1, 0)) AS still_null
+    sql = f"""SELECT CAST(id AS STRING) AS id, MAX(IF(ref_order_id IS NULL OR TRIM(ref_order_id) = '', 1, 0)) AS still_null,
+           MAX(NULLIF(TRIM(ref_order_id), '')) AS po_now
     FROM `{proj}.{dset}.{led}` WHERE CAST(id AS STRING) IN UNNEST(@ids) GROUP BY id"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ArrayQueryParameter("ids", "STRING", [str(i) for i in ids])])
-    return {r.id: {"missing": bool(r.still_null)} for r in ds.client.query(sql, job_config=cfg).result()}
+    return {r.id: {"missing": bool(r.still_null), "po": r.po_now}
+            for r in ds.client.query(sql, job_config=cfg).result()}
 
 
 def _build_correction_missing_ref_sql(lookback_days: int, cap: int) -> str:

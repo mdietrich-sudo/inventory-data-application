@@ -234,10 +234,12 @@ def run_validation(db, run_date: str, ds, sink, backfill: bool = False) -> Valid
         ncurrent = recheck_null_po(ds, nids) if nids else {}
         for e in nullpo_errs:
             cur = ncurrent.get(str((e.data_snapshot or {}).get("po_id")))
-            if cur and not cur["missing"]:
+            res = resolution.po_number_set(run_date, e.data_snapshot or {}, "po",
+                                           "PO number now populated on the PO record.", cur)
+            if res:
                 _auto_close(db, e, as_of, sink,
-                            "Re-check on run %s: PO number now populated — auto-closed." % run_date,
-                            resolution=resolution.populated(run_date, "PO number now populated on the PO record."))
+                            "Re-check on run %s: PO number now populated (%s) — auto-closed." % (run_date, cur.get("po") or "set"),
+                            resolution=res)
                 autoclosed += 1
 
         # missing PO number (ledger receipt, PO-01): close once that ledger row carries a PO number
@@ -245,10 +247,12 @@ def run_validation(db, run_date: str, ds, sink, backfill: bool = False) -> Valid
         lcurrent = recheck_null_po_ledger(ds, lids) if lids else {}
         for e in nullpo_led_errs:
             cur = lcurrent.get(str((e.data_snapshot or {}).get("ledger_id")))
-            if cur and not cur["missing"]:
+            res = resolution.po_number_set(run_date, e.data_snapshot or {}, "ref_order_id",
+                                           "PO number now populated on the ledger row.", cur)
+            if res:
                 _auto_close(db, e, as_of, sink,
-                            "Re-check on run %s: PO number now populated on the ledger row — auto-closed." % run_date,
-                            resolution=resolution.populated(run_date, "PO number now populated on the ledger row."))
+                            "Re-check on run %s: PO number now populated on the ledger row (%s) — auto-closed." % (run_date, cur.get("po") or "set"),
+                            resolution=res)
                 autoclosed += 1
 
         # received SKU not on the PO: close once the SKU appears on the PO's lines

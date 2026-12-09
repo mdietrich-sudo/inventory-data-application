@@ -125,6 +125,15 @@ def daily_adjust(run_date, snap, cur):
                 [_field("adjust_dollars", snap.get("adjust_dollars"), cur["dollars"], "$")])
 
 
+def po_number_set(run_date, snap, key, summary, cur):
+    """PO-01 / PO-13 — the missing PO number is now filled in. `key` is the snapshot field that held
+    the blank (ref_order_id on the ledger row, po on the PO record), so the page can show the new
+    number on that same row. Returns None while the PO number is still blank."""
+    if not cur or cur.get("missing"):
+        return None
+    return _res(run_date, summary, [_field(key, snap.get(key), cur.get("po"))])
+
+
 def populated(run_date, summary):
     """Existence-only fixes (PO number set, SKU now on the PO, transfer order created) — no numeric
     'now' value, just a dated note of what changed."""

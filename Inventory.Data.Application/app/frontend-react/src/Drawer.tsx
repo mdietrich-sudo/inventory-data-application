@@ -50,6 +50,14 @@ export function Drawer({ data, exc, onClose, refresh }: {
 
   const days = (n: number) => (n === 1 ? "1 day" : n + " days");
 
+  // When a ticket auto-closed, its resolution says what each flagged field WAS and is NOW. Fields
+  // that appear in the snapshot are shown in place (old value struck through → new value); any
+  // others stay in the Correction applied table.
+  const snapKeys = Object.keys(snap).filter((k) => !SNAP_HIDE.has(k));
+  const fixes: Record<string, any> = {};
+  for (const f of snap.resolution?.fields || []) fixes[f.label] = f;
+  const otherFixes = (snap.resolution?.fields || []).filter((f: any) => !snapKeys.includes(f.label));
+
   const jira = jiraUrl(data.meta, exc.jira);
   const handed = !!(exc.currentHolder && exc.currentHolder !== exc.primaryOwner);
 
@@ -92,27 +100,16 @@ export function Drawer({ data, exc, onClose, refresh }: {
             </div>
           </div>
 
-          {/* Offending snapshot */}
-          <div className="section">
-            <h3>Offending {humanizeKey(exc.table)} snapshot</h3>
-            <div className="kv">
-              {Object.keys(snap).filter((k) => !SNAP_HIDE.has(k)).map((k) => {
-                const { text, neg } = snapValue(k, snap[k], snap);
-                return <Fragment key={k}><div className="k">{humanizeKey(k)}</div><div className={"v" + (neg ? " neg" : "")}>{text}</div></Fragment>;
-              })}
-            </div>
-          </div>
-
           {/* Correction applied — what the data looks like now that it auto-closed */}
           {snap.resolution && (
             <div className="section wide">
               <h3>✔ Correction applied{exc.resolved ? " · resolved " + exc.resolved : ""}</h3>
               <div className="tip" style={{ marginBottom: 8 }}>{snap.resolution.summary}</div>
-              {(snap.resolution.fields || []).length > 0 && (
+              {otherFixes.length > 0 && (
                 <table className="mini">
                   <thead><tr><th>Field</th><th className="num">Was (flagged)</th><th className="num">Now (corrected)</th></tr></thead>
                   <tbody>
-                    {snap.resolution.fields.map((f: any, i: number) => (
+                    {otherFixes.map((f: any, i: number) => (
                       <tr key={i}>
                         <td>{humanizeKey(f.label)}</td>
                         <td className="num neg">{fmtVal(f.was, f.unit)}</td>
@@ -124,6 +121,29 @@ export function Drawer({ data, exc, onClose, refresh }: {
               )}
             </div>
           )}
+
+          {/* Offending snapshot */}
+          <div className="section">
+            <h3>Offending {humanizeKey(exc.table)} snapshot</h3>
+            <div className="kv">
+              {snapKeys.map((k) => {
+                const { text, neg } = snapValue(k, snap[k], snap);
+                const fix = fixes[k];
+                if (fix) {
+                  const now = fix.unit ? fmtVal(fix.now, fix.unit) : snapValue(k, fix.now, snap).text;
+                  return (
+                    <Fragment key={k}>
+                      <div className="k">{humanizeKey(k)}</div>
+                      <div className="v fixed" title={"Corrected" + (snap.resolution?.resolved_on ? " on " + snap.resolution.resolved_on : "")}>
+                        <span className="fix-was">{text}</span><span className="fix-arrow">→</span><span className="fix-now">{now}</span>
+                      </div>
+                    </Fragment>
+                  );
+                }
+                return <Fragment key={k}><div className="k">{humanizeKey(k)}</div><div className={"v" + (neg ? " neg" : "")}>{text}</div></Fragment>;
+              })}
+            </div>
+          </div>
 
           {/* Why this flagged — full breakdown */}
           {isReceipt && (

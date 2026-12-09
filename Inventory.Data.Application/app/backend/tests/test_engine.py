@@ -146,3 +146,13 @@ def test_lifecycle_autoclose_and_idempotent():
         assert db.query(Error).count() == before
     finally:
         db.close()
+
+
+def test_po_number_set_records_the_new_po_on_the_blank_field():
+    from wonder.jobs import resolution
+    snap = {"ledger_id": "L1", "ref_order_id": None}
+    assert resolution.po_number_set("2026-12-09", snap, "ref_order_id", "set", {"missing": True, "po": None}) is None
+    assert resolution.po_number_set("2026-12-09", snap, "ref_order_id", "set", None) is None
+    res = resolution.po_number_set("2026-12-09", snap, "ref_order_id", "set", {"missing": False, "po": "PO-123"})
+    assert res["resolved_on"] == "2026-12-09"
+    assert res["fields"] == [{"label": "ref_order_id", "was": None, "now": "PO-123"}]

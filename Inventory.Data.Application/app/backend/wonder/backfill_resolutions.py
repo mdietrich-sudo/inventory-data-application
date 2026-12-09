@@ -109,14 +109,14 @@ def backfill():
         run([e for e in closed if e.error_type == "PO_MISSING_NUMBER"],
             lambda ds, ks: recheck_null_po(ds, list({k for k in ks})),
             lambda e: snap(e).get("po_id"),
-            lambda e, cur: (resolution.populated(_resolved_on(e), "PO number now populated on the PO record.")
-                            if (cur.get(str(snap(e).get("po_id"))) or {}).get("missing") is False else None))
+            lambda e, cur: resolution.po_number_set(_resolved_on(e), snap(e), "po", "PO number now populated on the PO record.",
+                                                    cur.get(str(snap(e).get("po_id")))))
 
         run([e for e in closed if e.error_type == "NULL_PO_NUMBER"],
             lambda ds, ks: recheck_null_po_ledger(ds, list({k for k in ks})),
             lambda e: snap(e).get("ledger_id"),
-            lambda e, cur: (resolution.populated(_resolved_on(e), "PO number now populated on the ledger row.")
-                            if (cur.get(str(snap(e).get("ledger_id"))) or {}).get("missing") is False else None))
+            lambda e, cur: resolution.po_number_set(_resolved_on(e), snap(e), "ref_order_id", "PO number now populated on the ledger row.",
+                                                    cur.get(str(snap(e).get("ledger_id")))))
 
         run([e for e in closed if e.error_type == "PO_SKU_NOT_ON_PO"],
             lambda ds, ks: recheck_sku_on_po(ds, list({k for k in ks})),
