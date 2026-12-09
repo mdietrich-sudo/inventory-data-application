@@ -140,8 +140,10 @@ export function App() {
   if (!data) return <div style={{ padding: 24, color: "var(--text-faint)" }}>Loading console…</div>;
 
   const m = metrics(data.exceptions, data.meta.runDate);
-  // Badge = tickets the latest validation run auto-closed (the page itself lists every closed ticket).
-  const closedLastRun = data.exceptions.filter((e) => e.autoClosed && e.resolved === data.meta.runDate).length;
+  // Badge = tickets closed since the latest validation run: what that run auto-closed (stamped with
+  // its run date) plus anything resolved by hand afterwards, in the app or in Jira. The page itself
+  // still lists every closed ticket.
+  const closedLastRun = data.exceptions.filter((e) => !e.isOpen && !!e.resolved && e.resolved >= data.meta.runDate).length;
   const openException = openPk != null ? data.exceptions.find((e) => e.pk === openPk) || null : null;
 
   return (
