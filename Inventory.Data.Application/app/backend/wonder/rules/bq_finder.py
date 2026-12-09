@@ -18,7 +18,7 @@ from .engine import Finding
 from ..config import settings
 from .. import reference
 
-MAX_GB = 60               # backfill scans more history; daily stays tiny
+MAX_GB = settings.bq_max_gb  # per-query scan cap, env BQ_MAX_GB (see config.py)
 RESULT_CAP = 500          # per-band ticket cap for a daily run (touched-set is normally far smaller)
 BACKFILL_CAP = 500         # per-band cap for the go-live backfill — high enough to capture the full 7-day backlog
 RECEIPT_LOOKBACK_DAYS = 30   # daily: how far back to sum cumulative received for a touched PO

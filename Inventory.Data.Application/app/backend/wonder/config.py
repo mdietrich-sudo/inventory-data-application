@@ -89,6 +89,12 @@ class Settings(BaseSettings):
     # `WonderDWReader` on the datasets it reads, so with that SA this must be "won-inventory-dq".
     # Unset (or empty) = gcp_project, which is the old single-project behaviour.
     bq_job_project: Optional[str] = None
+    # Per-query BigQuery scan cap in GB (maximum_bytes_billed), env BQ_MAX_GB. A query that would scan
+    # more is refused by BigQuery before it runs, so nothing is billed. The prod ledger,
+    # wonder-gold-prod.inventory.consolidated_inventory_ledger, is a view that partition filters
+    # can't prune: PO-01 alone needed ~136 GB in Dec 2026, so 60 refuses it. Raise this per
+    # environment instead of editing code.
+    bq_max_gb: float = 60
 
     # --- GCP auth mode ---
     # "default":   GOOGLE_SERVICE_ACCOUNT_JSON if set, else ADC (gcloud / GOOGLE_APPLICATION_CREDENTIALS).
