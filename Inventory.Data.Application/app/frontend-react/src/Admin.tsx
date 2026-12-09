@@ -34,7 +34,18 @@ function byRuleId(a: Bootstrap["rules"][number], b: Bootstrap["rules"][number]) 
   return ga - gb || pa.localeCompare(pb) || na - nb || ra.localeCompare(rb);
 }
 
-export function Admin({ data, refresh }: { data: Bootstrap; refresh: () => Promise<void> | void }) {
+export function Admin({ data, refresh, busy, onRun, onSync }: {
+  data: Bootstrap; refresh: () => Promise<void> | void;
+  busy: string | null; onRun: () => void; onSync: () => Promise<any>;
+}) {
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const sync = async () => {
+    setSyncMsg(null);
+    try {
+      const r = await onSync();
+      setSyncMsg(r ? `Checked ${r.polled} Jira ticket${r.polled === 1 ? "" : "s"}: ${r.status_updates} status change${r.status_updates === 1 ? "" : "s"} pulled in.` : "Synced.");
+    } catch (e) { setSyncMsg("Sync failed: " + String(e)); }
+  };
   const [selId, setSelId] = useState(data.rules[0]?.id);
   const [busyId, setBusyId] = useState<string | null>(null);
   const rule = data.rules.find((r) => r.id === selId) || data.rules[0];
@@ -52,6 +63,24 @@ export function Admin({ data, refresh }: { data: Bootstrap; refresh: () => Promi
         <p>The configurable layer. <b>Enabling/disabling a rule and editing its name/severity persist</b> — the next validation run honors them. Rule <i>logic</i> (the SQL) stays in code; the expression shown is the documented reference. Routing &amp; SLA cards are read-only.</p>
       </div>
       <div className="scroll-pad">
+        <div className="card admin-runs">
+          <h2>Validation &amp; Jira</h2>
+          <div className="admin-run-info">
+            <span className="run-pill"><span className="dot" /> Latest validation run <b>{data.meta.runDate}</b> · processed <b>{data.meta.today}</b></span>
+            <span className="run-pill">Jira project <b>{data.meta.jiraProject}</b></span>
+          </div>
+          <div className="admin-runs-row">
+            <div className="admin-run">
+              <button className="btn" disabled={!!busy} onClick={onRun}>{busy === "run" ? <><span className="spinner sm" /> Running…</> : "↻ Run validation"}</button>
+              <div className="tip">Runs every enabled rule now for the latest full day ({data.meta.runDate}) and creates or auto-closes Jira tickets. The nightly run does the same automatically.</div>
+            </div>
+            <div className="admin-run">
+              <button className="btn" disabled={!!busy} onClick={sync}>{busy === "sync" ? "Syncing…" : "⟲ Sync from Jira"}</button>
+              <div className="tip">Pulls status changes made directly in Jira (To Do, In Progress, Done…) into the app.</div>
+              {syncMsg && <div className="tip admin-run-msg">{syncMsg}</div>}
+            </div>
+          </div>
+        </div>
         <div className="admin-grid">
           <div className="card">
             <h2>Validation rules</h2>

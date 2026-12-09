@@ -95,7 +95,7 @@ export function App() {
 
   const runAction = async (label: string, path: string) => {
     setBusy(label);
-    try { await apiPost(path); await load(); } finally { setBusy(null); }
+    try { const r = await apiPost(path); await load(); return r; } finally { setBusy(null); }
   };
 
   // Run validation with a visible progress overlay: advance the step ticker on a timer while the
@@ -122,15 +122,13 @@ export function App() {
     }
   };
 
-  // keyboard: 1-4 switch views, / focus search, Esc close drawer
+  // Esc leaves a text field, or closes the exception detail page. (No other keyboard shortcuts.)
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
       const t = e.target as HTMLElement;
-      if (t && t.matches && t.matches("input,select,textarea")) { if (e.key === "Escape") (t as HTMLInputElement).blur(); return; }
-      if (e.key === "Escape") { setOpenPk(null); return; }
-      if (e.key === "/") { e.preventDefault(); setView("workbench"); setTimeout(() => document.querySelector<HTMLInputElement>(".toolbar input[type=search]")?.focus(), 0); return; }
-      const idx = ["1", "2", "3", "4", "5"].indexOf(e.key);
-      if (idx > -1) setView(VIEWS[idx]);
+      if (t && t.matches && t.matches("input,select,textarea")) { (t as HTMLInputElement).blur(); return; }
+      setOpenPk(null);
     };
     document.addEventListener("keydown", h);
     return () => document.removeEventListener("keydown", h);
@@ -150,12 +148,7 @@ export function App() {
       </div>
 
       <header className="topbar">
-        <span className="run-pill"><span className="dot" /> Validation run <b>{data.meta.runDate}</b> · processed <b>{data.meta.today}</b></span>
-        <span className="run-pill">JIRA project <b>{data.meta.jiraProject}</b></span>
         <span className="spacer" />
-        <span className="tip">Press <span className="kbd">1</span>–<span className="kbd">5</span> · <span className="kbd">/</span> search · <span className="kbd">Esc</span> close</span>
-        <button className="btn sm" disabled={!!busy} onClick={runValidation}>{busy === "run" ? <><span className="spinner sm" /> Running…</> : "↻ Run validation"}</button>
-        <button className="btn sm" disabled={!!busy} onClick={() => runAction("sync", "/sync")}>{busy === "sync" ? "Syncing…" : "⟲ Sync from Jira"}</button>
         <span className="user"><span className="avatar">MD</span> Mike Dietrich · Accounting</span>
       </header>
 
@@ -181,7 +174,7 @@ export function App() {
         {view === "workbench" && <Workbench data={data} drill={drill} clearDrill={() => setDrill(null)} onOpen={(e) => setOpenPk(e.pk)} refresh={load} />}
         {view === "closed" && <Closed data={data} onOpen={(e) => setOpenPk(e.pk)} />}
         {view === "sla" && <Sla data={data} drillTo={drillTo} ownerQueue={ownerQueue} openExc={openExc} />}
-        {view === "admin" && adminUnlocked && <Admin data={data} refresh={load} />}
+        {view === "admin" && adminUnlocked && <Admin data={data} refresh={load} busy={busy} onRun={runValidation} onSync={() => runAction("sync", "/sync")} />}
       </main>
 
       {view === "admin" && !adminUnlocked && (
