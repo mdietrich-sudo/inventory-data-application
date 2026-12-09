@@ -89,6 +89,8 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Sidebar navigation: always land on the tab itself, closing any open exception page.
+  const goTo = (v: View) => { setOpenPk(null); setView(v); };
   const drillTo = (label: string, test: (e: Exception) => boolean) => { setDrill({ label, test }); setView("workbench"); };
   const ownerQueue = (name: string) => drillTo("Primary owner: " + name, (e) => e.primaryOwner === name);
   const openExc = (pk: number) => { setView("workbench"); setOpenPk(pk); };
@@ -154,11 +156,11 @@ export function App() {
 
       <nav className="sidebar" aria-label="Primary">
         <div className="nav-section">Workspace</div>
-        <NavItem active={view === "dashboard"} onClick={() => setView("dashboard")} icon="▦" label="Reporting Dashboard" />
-        <NavItem active={view === "workbench"} onClick={() => setView("workbench")} icon="▤" label="Exception Workbench" badge={m.open} />
-        <NavItem active={view === "closed"} onClick={() => setView("closed")} icon="✓" label="Closed / Resolved" badge={data.exceptions.length - m.open} />
-        <NavItem active={view === "sla"} onClick={() => setView("sla")} icon="◷" label="Turnaround / SLA" />
-        <NavItem active={view === "admin"} onClick={() => setView("admin")} icon="⚙" label="Rule & Routing Admin" />
+        <NavItem active={view === "dashboard"} onClick={() => goTo("dashboard")} icon="▦" label="Reporting Dashboard" />
+        <NavItem active={view === "workbench"} onClick={() => goTo("workbench")} icon="▤" label="Exception Workbench" badge={m.open} />
+        <NavItem active={view === "closed"} onClick={() => goTo("closed")} icon="✓" label="Closed / Resolved" badge={data.exceptions.length - m.open} />
+        <NavItem active={view === "sla"} onClick={() => goTo("sla")} icon="◷" label="Turnaround / SLA" />
+        <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />
         <div className="grow" />
         <div className="legend">
           Severity
