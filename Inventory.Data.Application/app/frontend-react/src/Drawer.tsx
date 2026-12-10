@@ -104,7 +104,8 @@ export function Drawer({ data, exc, onClose, refresh }: {
           {snap.resolution && (
             <div className="section wide">
               <h3>✔ Correction applied{exc.resolved ? " · resolved " + exc.resolved : ""}</h3>
-              <div className="tip" style={{ marginBottom: 8 }}>{snap.resolution.summary}</div>
+              {/* Same wording as the comment the run posted on the Jira ticket. */}
+              <div className="tip" style={{ marginBottom: 8 }}>{exc.autoCloseNote || snap.resolution.summary}</div>
               {otherFixes.length > 0 && (
                 <table className="mini">
                   <thead><tr><th>Field</th><th className="num">Was (flagged)</th><th className="num">Now (corrected)</th></tr></thead>
@@ -190,7 +191,11 @@ export function Drawer({ data, exc, onClose, refresh }: {
                 );
               })}
             </ul>
-            {exc.autoClosed && <div className="tip">✔ <b style={{ color: "var(--ok)" }}>Auto-closed</b> — this issue did not reproduce on the {data.meta.runDate} run after the underlying table was fixed.</div>}
+            {/* Same wording as the comment the run posted on the Jira ticket. Skipped when the
+                Correction applied section above already shows it. */}
+            {exc.autoClosed && !snap.resolution && (exc.autoCloseNote
+              ? <div className="tip"><span style={{ color: "var(--ok)" }}>✔</span> {exc.autoCloseNote}</div>
+              : <div className="tip">✔ <b style={{ color: "var(--ok)" }}>Auto-closed</b> — this issue no longer reproduced on a later validation run.</div>)}
           </div>
 
           {/* Notes */}

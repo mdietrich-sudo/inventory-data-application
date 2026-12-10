@@ -25,6 +25,7 @@ export interface Exception {
   snapshot: Record<string, any>;
   rule: string;
   timeline: { status: string; at: string; by: string }[];
+  autoCloseNote?: string | null;   // the comment the run posted to Jira when it auto-closed the ticket
   notes: { by: string; at: string; text: string }[];
   age: number;
   turnaround: number | null;

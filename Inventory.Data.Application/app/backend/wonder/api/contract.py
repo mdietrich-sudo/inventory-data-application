@@ -73,6 +73,9 @@ def _exception(e: Error, today: str) -> Dict:
         "snapshot": snap,
         "rule": e.rule_id,
         "timeline": _timeline(e.events),
+        # the comment the run posted to Jira when it auto-closed this ticket, shown as-is in the drawer
+        "autoCloseNote": next((ev.note for ev in sorted(e.events, key=lambda x: x.occurred_at, reverse=True)
+                               if ev.to_status == "Auto-Closed" and ev.note), None),
         # notes = console comments, newest-first (descending) for the drawer
         "notes": [{"by": ev.actor, "at": ev.occurred_at, "text": ev.note}
                   for ev in sorted(e.events, key=lambda x: x.occurred_at, reverse=True) if ev.to_status == "Comment"],
