@@ -16,6 +16,7 @@ from ..config import settings
 from ..datasource import get_datasource
 from ..tickets import get_ticket_sink
 from ..jobs import run_validation
+from .. import waste_cache
 from ..status_map import APP_TO_JIRA, CLOSED_STATES as CLOSED_AT_STATES
 from .contract import build_bootstrap, latest_run_date
 
@@ -127,30 +128,12 @@ def health():
     return {"ok": True}
 
 
-_WASTE_CACHE = {}  # run_date -> waste-by-location (live BQ aggregation; cache so /bootstrap stays fast)
-
-
 @router.get("/bootstrap")
 def bootstrap(db=Depends(get_db)):
     data = build_bootstrap(db)
-    data["wasteByLocation"] = _waste_by_location(data["meta"]["runDate"])
+    data["wasteByLocation"] = waste_cache.get(db, data["meta"]["runDate"])
+    data["wasteMonitoring"] = waste_cache.enabled(db)
     return data
-
-
-def _waste_by_location(run_date: str):
-    """Daily waste $ by location (dashboard metric, not tickets). Live BQ aggregation, cached per
-    run_date; resilient (returns [] off-BigQuery or on error)."""
-    if settings.data_source != "bigquery":
-        return []
-    if run_date in _WASTE_CACHE:
-        return _WASTE_CACHE[run_date]
-    try:
-        from ..rules.bq_finder import waste_by_location
-        rows = waste_by_location(get_datasource([run_date]), run_date)
-    except Exception:  # pragma: no cover - network/perm
-        rows = []
-    _WASTE_CACHE[run_date] = rows
-    return rows
 
 
 @router.get("/runinfo")

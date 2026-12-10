@@ -52,6 +52,7 @@ export interface Bootstrap {
   exceptions: Exception[];
   trend: { date: string; count: number; autoClosed: number }[];
   recurring: { fingerprint: string; errorType: string; facility: string; count30d: number; team: string; lastSeen: string; trend: string }[];
+  wasteMonitoring?: boolean;   // false while the WASTE-DAILY rule is disabled (nothing is queried)
   wasteByLocation?: { facility: string; day: string; dollars: number; skus: number }[];
 }
 

@@ -144,6 +144,19 @@ def test_lifecycle_autoclose_and_idempotent():
         before = db.query(Error).count()
         run_validation(db, dates[-1], ds, sink)
         assert db.query(Error).count() == before
+
+        # a disabled rule's open tickets are left alone: no re-check, no auto-close, even though a
+        # disabled rule produces no findings (which in fixtures mode would otherwise read as "fixed")
+        from wonder.jobs.validate import OPEN_STATES
+        still_open = db.query(Error).filter(Error.status.in_(OPEN_STATES)).all()
+        assert still_open, "need an open ticket to disable"
+        rid = still_open[0].rule_id
+        db.get(Rule, rid).enabled = False
+        db.commit()
+        run_validation(db, "2026-06-04", ds, sink)
+        mine = db.query(Error).filter(Error.rule_id == rid).all()
+        assert {e.id for e in still_open if e.rule_id == rid} <= \
+               {e.id for e in mine if e.status in OPEN_STATES}
     finally:
         db.close()
 

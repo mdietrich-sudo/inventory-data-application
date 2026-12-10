@@ -84,6 +84,7 @@ export function Dashboard({ data, drillTo }: { data: Bootstrap; drillTo: (label:
           {(() => {
             const w = data.wasteByLocation || [];
             const mx = Math.max(...w.map((x) => x.dollars), 1);
+            if (data.wasteMonitoring === false) return <div className="tip" style={{ padding: "16px 4px" }}>Waste monitoring is off. Turn on the WASTE-DAILY rule in Rule &amp; Routing Admin to track it.</div>;
             if (!w.length) return <div className="tip" style={{ padding: "16px 4px" }}>No location exceeded the daily waste threshold for {data.meta.runDate}.</div>;
             return (
               <div className="hbars">

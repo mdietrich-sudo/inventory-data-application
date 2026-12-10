@@ -34,4 +34,9 @@ def run_daily(db, run_date: Optional[str] = None) -> ValidationRun:
     # Enforce closed-ticket retention on the daily cadence (0 = keep forever). Local-only deletion.
     from .. import retention
     retention.purge_closed(db, retention.get_retention_days(db))
+    # Warm the dashboard's waste-by-location for the new run date, so the console's first load after
+    # the run (which open tabs now do on their own) doesn't wait on a slow BigQuery query. Skipped
+    # (no query) while the WASTE-DAILY rule is disabled.
+    from .. import waste_cache
+    waste_cache.get(db, run.run_date)
     return run

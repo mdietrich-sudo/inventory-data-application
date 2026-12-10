@@ -113,7 +113,13 @@ def run_validation(db, run_date: str, ds, sink, backfill: bool = False) -> Valid
 
     # ---- Auto-close tickets whose issue no longer reproduces (DE fixed it upstream) ----
     autoclosed = 0
-    open_errs = list(db.scalars(select(Error).where(Error.status.in_(OPEN_STATES))))
+    # Only rules that are turned on: a disabled rule's open tickets are left alone (no re-check
+    # query, no auto-close) until the rule is back on or someone closes them by hand. That keeps a
+    # disabled rule's data out of the run entirely, so a rule whose source isn't readable can't
+    # fail the whole run, and in fixtures mode its tickets aren't closed for merely being "absent".
+    enabled_ids = {r.id for r in rules}
+    open_errs = [e for e in db.scalars(select(Error).where(Error.status.in_(OPEN_STATES)))
+                 if e.rule_id in enabled_ids]
     if settings.data_source != "bigquery":
         # Fixtures: each run re-evaluates the whole partition, so "absent this run" == fixed.
         for e in open_errs:

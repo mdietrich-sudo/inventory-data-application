@@ -60,27 +60,38 @@ export function App() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  // Daily-batch auto-refresh. The validation run rolls forward overnight (Cloud Scheduler →
-  // /api/run); poll the cheap run date and, when it advances past what we're showing, offer a
-  // refresh banner. We never swap data out from under the user mid-triage — they click to refresh.
-  const [newRunDate, setNewRunDate] = useState<string | null>(null);
+  // Daily-batch auto-refresh. The nightly run (the scheduler Function App → /api/run) rolls the
+  // data forward; poll the cheap run date and, when it advances past what we're showing, swap the
+  // new data in quietly. No banner and no click: view, filters, sort, selection and an open
+  // exception (with any half-typed note) all survive, exactly as they do after an in-app action.
+  // Also check when the tab regains focus, so someone returning in the morning sees fresh data
+  // right away instead of up to one poll interval later.
   const runDateRef = useRef<string | null>(null);   // latest runDate we're displaying (avoids stale closure)
-  const dismissedRef = useRef<string | null>(null);  // a run date the user dismissed; don't nag again
   useEffect(() => { runDateRef.current = data?.meta.runDate ?? null; }, [data]);
   useEffect(() => {
     const POLL_MS = 10 * 60 * 1000;
+    let checking = false;
     const check = async () => {
+      if (checking || document.visibilityState === "hidden") return;
+      checking = true;
       try {
         const { runDate } = await getRunInfo();
         const cur = runDateRef.current;
-        if (cur && runDate > cur && runDate !== dismissedRef.current) setNewRunDate(runDate);
-      } catch { /* transient poll error — try again next tick */ }
+        // A failed background fetch keeps the current screen (load() would replace it with an error).
+        if (cur && runDate > cur) setData(await getBootstrap());
+      } catch { /* transient error: try again next tick */ }
+      finally { checking = false; }
     };
+    const onVisible = () => { if (document.visibilityState === "visible") check(); };
     const id = setInterval(check, POLL_MS);
-    return () => clearInterval(id);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
   }, []);
-  const refreshToLatest = async () => { await load(); setNewRunDate(null); };
-  const dismissNewRun = () => { dismissedRef.current = newRunDate; setNewRunDate(null); };
 
   // Keep the active view in sync with the URL hash (back/forward, manual edits, direct links).
   useEffect(() => {
@@ -188,19 +199,6 @@ export function App() {
       )}
 
       {openException && <Drawer data={data} exc={openException} onClose={() => setOpenPk(null)} refresh={load} />}
-      {newRunDate && (
-        <div className="update-banner" role="status" style={{
-          position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 1000,
-          display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", borderRadius: 8,
-          background: "var(--accent)", color: "#fff", boxShadow: "0 6px 20px rgba(35,31,32,.25)", fontSize: 13,
-        }}>
-          <span>New validation data for <b>{newRunDate}</b> is available.</span>
-          <button className="btn sm" onClick={refreshToLatest}
-            style={{ background: "#fff", color: "var(--accent)", border: "none", fontWeight: 600 }}>↻ Refresh</button>
-          <button onClick={dismissNewRun} aria-label="Dismiss"
-            style={{ background: "transparent", color: "#fff", border: "none", cursor: "pointer", fontSize: 16, lineHeight: 1 }}>✕</button>
-        </div>
-      )}
       {runStatus && (
         <div className="run-overlay" role="dialog" aria-modal="true" aria-label="Validation run">
           <div className="run-card">
