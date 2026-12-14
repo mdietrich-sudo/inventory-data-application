@@ -176,6 +176,7 @@ select, input[type="text"], input[type="search"] {
   border-radius: 6px; padding: 5px 8px; font-size: 12px; font-family: inherit; min-width: 120px;
 }
 input[type="search"] { min-width: 200px; }
+input, select, textarea { color: #000; -webkit-text-fill-color: #000; }
 select:focus, input:focus, button:focus-visible, .nav-item:focus-visible, .row:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 1px;
 }
