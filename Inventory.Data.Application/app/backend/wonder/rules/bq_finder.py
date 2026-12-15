@@ -58,7 +58,7 @@ def _build_sql(backfill: bool, lookback: int, high: float, cap: int, urgent: flo
           AND DATE(datetime_utc) = @run_date) t
     ON l.ref_order_id = t.po AND l.ims_sku = t.ims_sku""" if not backfill else "")
     evt = f"""evt AS (
-  SELECT l.ref_order_id AS po, l.ims_sku, l.consumable_sku, l.datetime_utc,
+  SELECT l.ref_order_id AS po, l.ims_sku, l.consumable_sku, l.wonder_sku, l.datetime_utc,
          l.ims_quantity_change AS q, l.consumable_uom AS ruom,   -- Layer 2 received = IMS qty (per Jonny: consumable qty over-flagged)
          l.facility_name AS facility, l.facility_type AS facility_type,
          l.system_of_origin AS system, l.item_name AS item_name,
@@ -87,7 +87,7 @@ def _build_sql(backfill: bool, lookback: int, high: float, cap: int, urgent: flo
     return "WITH " + evt + f""",
 received AS (   -- LAYER 2 basis: net ledger receipts per (po, ims_sku), BASE units
   SELECT po, ims_sku, SUM(q) AS led_received, ANY_VALUE(ruom) AS received_uom,
-         ANY_VALUE(consumable_sku) AS consumable_sku,
+         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku,
          ANY_VALUE(facility) AS facility, ANY_VALUE(facility_type) AS facility_type,
          ANY_VALUE(system) AS system, ANY_VALUE(item_name) AS item_name,
          -- movement action of the largest receipt = the dominant receiving event (l1 / l2)
@@ -116,7 +116,7 @@ breach AS (
   FROM evt e JOIN ordered o USING (po, ims_sku)
   GROUP BY po, ims_sku),
 flagged AS (   -- TWO-WAY match: keep a row if the PO's own books OR the ledger cumulative are over
-  SELECT r.po, r.ims_sku, r.consumable_sku, r.item_name,
+  SELECT r.po, r.ims_sku, r.consumable_sku, r.wonder_sku, r.item_name,
          o.ordered_pkg, o.ordered_base, o.po_received, r.led_received,
          o.ordered_uom, r.received_uom, o.ims_uom,
          r.facility, r.facility_type, r.system, o.supplier, o.status, r.move_l1, r.move_l2, r.dup_receipts,
@@ -197,7 +197,8 @@ def _snap(r, high):
             r.ordered_pkg, r.po_received, r.ims_uom, r.ims_uom, po_pct)
         cross = {"ledger_check": _layer_str(r.led_received, r.ordered_base, r.ordered_uom, led_pct)}
     s = {
-        "po": r.po, "consumable_sku": r.consumable_sku, "ims_sku": r.ims_sku, "item_name": r.item_name,
+        "po": r.po, "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku,
+        "ims_sku": r.ims_sku, "item_name": r.item_name,
         "match": match,
         "ordered_qty": ordered_qty, "ordered_uom": ouom,
         "received_qty": received_qty, "received_uom": ruom,
@@ -553,7 +554,7 @@ def _build_null_po_sql(backfill: bool, lookback: int, cap: int) -> str:
     return f"""WITH flagged AS (
   SELECT CAST(_id AS STRING) AS id, ANY_VALUE(supplier_name) AS supplier_name,
          ANY_VALUE(supplier_sku) AS supplier_sku, ANY_VALUE(consumable_sku) AS consumable_sku,
-         MIN(po_date_utc) AS po_date_utc
+         ANY_VALUE(wonder_sku) AS wonder_sku, MIN(po_date_utc) AS po_date_utc
   FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND (po IS NULL OR TRIM(po) = '') {date_filter}
   GROUP BY id),
@@ -575,7 +576,7 @@ def _null_po(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
     for r in rows:
         snap = {
             "po_id": r.id, "po": None, "supplier_name": r.supplier_name, "supplier_sku": r.supplier_sku,
-            "consumable_sku": r.consumable_sku,
+            "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku,
             "po_date_utc": str(r.po_date_utc) if r.po_date_utc else None,
             "breached_at": (r.po_date_utc.date().isoformat() if r.po_date_utc else run_date),
         }
@@ -620,7 +621,7 @@ def _build_null_po_ledger_sql(backfill: bool, lookback: int, cap: int) -> str:
     return f"""WITH flagged AS (
   SELECT CAST(id AS STRING) AS id, ANY_VALUE(facility_name) AS facility,
          ANY_VALUE(system_of_origin) AS system, ANY_VALUE(consumable_sku) AS consumable_sku,
-         ANY_VALUE(item_name) AS item_name, ANY_VALUE(l1_action) AS l1_action,
+         ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(l1_action) AS l1_action,
          ANY_VALUE(l2_action) AS l2_action, ANY_VALUE(ref_order_type) AS ref_order_type,
          MIN(datetime_utc) AS datetime_utc
   FROM `{proj}.{dset}.{led}`
@@ -645,7 +646,7 @@ def _null_po_ledger(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
     for r in rows:
         snap = {
             "ledger_id": r.id, "ref_order_type": r.ref_order_type, "ref_order_id": None,
-            "consumable_sku": r.consumable_sku, "item_name": r.item_name,
+            "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku, "item_name": r.item_name,
             "facility": r.facility or "—", "system": r.system or "—",
             "movement": ("%s / %s" % (r.l1_action, r.l2_action)) if r.l1_action else None,
             "datetime_utc": str(r.datetime_utc) if r.datetime_utc else None,
@@ -684,7 +685,7 @@ def _build_correction_missing_ref_sql(lookback_days: int, cap: int) -> str:
     return f"""WITH flagged AS (
   SELECT CAST(id AS STRING) AS id, ANY_VALUE(facility_name) AS facility,
          ANY_VALUE(facility_type) AS facility_type, ANY_VALUE(system_of_origin) AS system,
-         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(item_name) AS item_name,
+         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name,
          ANY_VALUE(l1_action) AS l1_action, ANY_VALUE(l2_action) AS l2_action,
          ANY_VALUE(ref_order_type) AS ref_order_type, ANY_VALUE(ref_order_id) AS ref_order_id,
          MIN(datetime_utc) AS datetime_utc
@@ -715,7 +716,7 @@ def _correction_missing_ref(ds, run_date, backfill=False) -> Tuple[List[Finding]
         snap = {
             "ledger_id": r.id, "l1_action": r.l1_action, "l2_action": r.l2_action,
             "correction_ref_id": None,
-            "consumable_sku": r.consumable_sku, "item_name": r.item_name,
+            "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku, "item_name": r.item_name,
             "facility": r.facility or "—", "facility_type": r.facility_type, "system": r.system or "—",
             "ref_order_type": r.ref_order_type, "ref_order_id": r.ref_order_id,
             "occurred_at": str(r.datetime_utc) if r.datetime_utc else None,
@@ -867,7 +868,7 @@ def _build_sku_not_on_po_sql(backfill: bool, lookback: int, cap: int) -> str:
                    f"AND DATE(datetime_utc) <= @run_date "
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
     return f"""WITH led AS (
-  SELECT ref_order_id AS po, consumable_sku,
+  SELECT ref_order_id AS po, consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku,
          ANY_VALUE(facility_name) AS facility, ANY_VALUE(system_of_origin) AS system,
          ANY_VALUE(item_name) AS item_name, ANY_VALUE(consumable_uom) AS ruom,
          SUM(consumable_quantity_change) AS received_qty,
@@ -910,8 +911,8 @@ def _sku_not_on_po(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
     for r in rows:
         ek = f"{r.po}:{r.consumable_sku}"
         snap = {
-            "po": r.po, "consumable_sku": r.consumable_sku, "item_name": r.item_name,
-            "supplier_name": r.supplier, "on_po": bool(r.on_po),
+            "po": r.po, "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku,
+            "item_name": r.item_name, "supplier_name": r.supplier, "on_po": bool(r.on_po),
             "received_qty": r.received_qty, "received_uom": r.ruom,
             "facility": r.facility or "—", "system": r.system or "—",
             "movement": ("%s / %s" % (r.move_l1, r.move_l2)) if r.move_l1 else None,
@@ -1046,7 +1047,7 @@ def _build_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -> str:
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
     return f"""WITH picks AS (
   SELECT ref_order_id AS to_id, ims_sku,
-         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(item_name) AS item_name,
+         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name,
          ANY_VALUE(facility_name) AS facility, ANY_VALUE(system_of_origin) AS system,
          SUM(consumable_quantity_change) AS net_qty,
          DATE(MIN(datetime_utc)) AS first_seen, DATE(MAX(datetime_utc)) AS last_seen,
@@ -1083,7 +1084,8 @@ def _sku_not_on_to(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
     for r in rows:
         ek = f"{r.to_id}:{r.ims_sku}"
         snap = {
-            "transfer_order": r.to_id, "ims_sku": r.ims_sku, "consumable_sku": r.consumable_sku,
+            "transfer_order": r.to_id, "ims_sku": r.ims_sku, "wonder_sku": getattr(r, "wonder_sku", None),
+            "consumable_sku": r.consumable_sku,
             "item_name": r.item_name, "on_transfer_order": bool(r.on_to),
             "net_qty_change": r.net_qty, "facility": r.facility or "—", "system": r.system or "—",
             "movement": ("%s / %s" % (r.move_l1, r.move_l2)) if r.move_l1 else None,
@@ -1142,7 +1144,7 @@ def _build_received_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
     return f"""WITH picks AS (
   SELECT ref_order_id AS to_id, ims_sku,
-         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(item_name) AS item_name,
+         ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name,
          ANY_VALUE(facility_name) AS facility, ANY_VALUE(system_of_origin) AS system,
          SUM(consumable_quantity_change) AS net_qty,
          DATE(MIN(datetime_utc)) AS first_seen, DATE(MAX(datetime_utc)) AS last_seen,
@@ -1153,13 +1155,13 @@ def _build_received_sku_not_on_to_sql(backfill: bool, lookback: int, cap: int) -
   GROUP BY to_id, ims_sku),
 to_exists AS (SELECT DISTINCT po FROM `{po_proj}.{dset}.{po}` WHERE order_type='Transfer'),
 joined AS (
-  SELECT p.to_id, p.ims_sku, p.consumable_sku, p.item_name, p.facility, p.system, p.net_qty,
+  SELECT p.to_id, p.ims_sku, p.consumable_sku, p.wonder_sku, p.item_name, p.facility, p.system, p.net_qty,
          p.first_seen, p.last_seen, p.move_l1, p.move_l2, l.consumable_sku_qty
   FROM picks p JOIN to_exists e ON p.to_id = e.po
   LEFT JOIN `{po_proj}.{dset}.{po}` l ON l.po = p.to_id AND l.order_type='Transfer'
     AND (l.ims_sku = p.ims_sku OR l.ims_sku LIKE CONCAT(p.ims_sku, '-%'))),
 agg AS (
-  SELECT to_id, ims_sku, ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(item_name) AS item_name,
+  SELECT to_id, ims_sku, ANY_VALUE(consumable_sku) AS consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name,
          ANY_VALUE(facility) AS facility, ANY_VALUE(system) AS system, ANY_VALUE(net_qty) AS net_qty,
          ANY_VALUE(first_seen) AS first_seen, ANY_VALUE(last_seen) AS last_seen,
          ANY_VALUE(move_l1) AS move_l1, ANY_VALUE(move_l2) AS move_l2,
@@ -1186,7 +1188,8 @@ def _received_sku_not_on_to(ds, run_date, backfill=False) -> Tuple[List[Finding]
     for r in rows:
         ek = f"{r.to_id}:{r.ims_sku}"
         snap = {
-            "transfer_order": r.to_id, "ims_sku": r.ims_sku, "consumable_sku": r.consumable_sku,
+            "transfer_order": r.to_id, "ims_sku": r.ims_sku, "wonder_sku": getattr(r, "wonder_sku", None),
+            "consumable_sku": r.consumable_sku,
             "item_name": r.item_name, "on_transfer_order": bool(r.on_to),
             "net_qty_change": r.net_qty, "facility": r.facility or "—", "system": r.system or "—",
             "movement": ("%s / %s" % (r.move_l1, r.move_l2)) if r.move_l1 else None,
@@ -1719,7 +1722,7 @@ def _waste_sku_no_cost_sql(backfill=False) -> str:
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
     return f"""WITH {_cost_cte()},
 waste AS (
-  SELECT consumable_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(consumable_uom) AS consumable_uom,
+  SELECT consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(consumable_uom) AS consumable_uom,
          ANY_VALUE(facility_name) AS facility, ANY_VALUE(facility_type) AS facility_type,
          ANY_VALUE(system_of_origin) AS system,
          SUM(IF(consumable_quantity_change < 0, -consumable_quantity_change, 0)) AS waste_qty,
@@ -1745,7 +1748,8 @@ def _waste_sku_no_cost(ds, run_date, backfill=False) -> Tuple[List[Finding], int
     findings, total = [], (rows[0].total_matches if rows else 0)
     for r in rows:
         snap = {
-            "consumable_sku": r.consumable_sku, "item_name": r.item_name, "consumable_uom": r.consumable_uom,
+            "consumable_sku": r.consumable_sku, "wonder_sku": getattr(r, "wonder_sku", None),
+            "item_name": r.item_name, "consumable_uom": r.consumable_uom,
             "facility": r.facility or "—", "facility_type": r.facility_type, "system": r.system or "—",
             "waste_qty_window": r.waste_qty, "first_seen": _d(r.first_seen), "last_seen": _d(r.last_seen),
             "why_flagged": ("This consumable SKU has waste/adjustment activity but NO standard-cost record "
@@ -1767,7 +1771,7 @@ def _consumable_zero_cost_sql(backfill=False) -> str:
                    f"AND datetime_utc >= TIMESTAMP_SUB(TIMESTAMP(@run_date), INTERVAL {lookback} DAY)")
     return f"""WITH {_cost_cte()},
 led AS (
-  SELECT consumable_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(consumable_uom) AS consumable_uom,
+  SELECT consumable_sku, ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(consumable_uom) AS consumable_uom,
          ANY_VALUE(facility_name) AS facility, ANY_VALUE(facility_type) AS facility_type,
          ANY_VALUE(system_of_origin) AS system, DATE(MAX(datetime_utc)) AS last_seen
   FROM `{proj}.{dset}.{led}`
@@ -1792,7 +1796,8 @@ def _consumable_zero_cost(ds, run_date, backfill=False) -> Tuple[List[Finding], 
     findings, total = [], (rows[0].total_matches if rows else 0)
     for r in rows:
         snap = {
-            "consumable_sku": r.consumable_sku, "item_name": r.item_name, "consumable_uom": r.consumable_uom,
+            "consumable_sku": r.consumable_sku, "wonder_sku": getattr(r, "wonder_sku", None),
+            "item_name": r.item_name, "consumable_uom": r.consumable_uom,
             "facility": r.facility or "—", "facility_type": r.facility_type, "system": r.system or "—",
             "standard_unit_cost": (0 if r.unit_cost == 0 else None), "cost_uom": r.cost_uom,
             "last_seen": _d(r.last_seen),
@@ -2044,7 +2049,7 @@ def transfer_breakdown(ds, transfer_order: str):
     sql = f"""
     SELECT
       CASE WHEN l2_action = 'Transfer Out' THEN 'OUT' ELSE 'IN' END AS leg,
-      item_name, consumable_sku, ims_sku, consumable_quantity_change AS qty, consumable_uom AS uom,
+      item_name, consumable_sku, wonder_sku, ims_sku, consumable_quantity_change AS qty, consumable_uom AS uom,
       facility_name AS facility, system_of_origin AS system, l1_action, l2_action, datetime_utc AS ts
     FROM `{proj}.{dset}.{led}`
     WHERE ref_order_type = 'Transfer Order' AND ref_order_id = @to_id
@@ -2055,7 +2060,7 @@ def transfer_breakdown(ds, transfer_order: str):
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ScalarQueryParameter("to_id", "STRING", transfer_order)])
     rows = list(ds.client.query(sql, job_config=cfg).result())
-    return [{"leg": r.leg, "item_name": r.item_name, "consumable_sku": r.consumable_sku,
+    return [{"leg": r.leg, "item_name": r.item_name, "consumable_sku": r.consumable_sku, "wonder_sku": r.wonder_sku,
              "ims_sku": r.ims_sku, "qty": r.qty, "uom": r.uom, "facility": r.facility,
              "system": r.system, "movement": ("%s / %s" % (r.l1_action, r.l2_action)) if r.l1_action else None,
              "ts": str(r.ts) if r.ts else None} for r in rows]

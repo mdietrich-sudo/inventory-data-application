@@ -18,6 +18,9 @@ log = logging.getLogger("wonder.jira")
 
 # Map our severity model onto the client's Jira priority scheme. High/Medium/Low match our
 # names 1:1; the client's site calls our top severity "Critical" instead of "Urgent".
+# Rules whose consumable SKU is the thing to fix (ERP cost ITEMID / catalog product SKU) — the Jira
+# description keeps showing it there; everywhere else the WSKU identifies the item.
+CONSUMABLE_SKU_KEYED = {"WASTE_SKU_NO_COST", "CONSUMABLE_ZERO_COST", "PO_MISSING_UOM_CONVERSION"}
 SEVERITY_TO_PRIORITY = {"Urgent": "Critical", "High": "High", "Medium": "Medium", "Low": "Low"}
 
 
@@ -85,7 +88,14 @@ class JiraTicketSink(TicketSink):
             shown.update(keys)
 
         if "po" in snap: add("PO", snap["po"], "po")
-        if "consumable_sku" in snap: add("Consumable SKU", snap["consumable_sku"], "consumable_sku")
+        # Items are identified by WSKU. The consumable SKU stays hidden unless it's the rule's own key
+        # (ERP cost ITEMID / catalog product SKU) or the snapshot predates the WSKU.
+        if "wonder_sku" in snap: add("WSKU", snap["wonder_sku"], "wonder_sku")
+        if "consumable_sku" in snap:
+            if "wonder_sku" in snap and error.error_type not in CONSUMABLE_SKU_KEYED:
+                shown.add("consumable_sku")
+            else:
+                add("Consumable SKU", snap["consumable_sku"], "consumable_sku")
         if "item_name" in snap: add("Item", snap["item_name"], "item_name")
         if "ordered_qty" in snap:
             add("Ordered", ("%s %s" % (snap["ordered_qty"], snap.get("ordered_uom", ""))).strip(), "ordered_qty")

@@ -29,7 +29,11 @@ export function labelFor(errorTypes: { type: string; label?: string }[], type: s
 const KEY_ACRONYMS: Record<string, string> = {
   po: "PO", sku: "SKU", uom: "UoM", ims: "IMS", id: "ID", utc: "UTC", pct: "%",
 };
+// Whole keys whose display name isn't just their words Title Cased.
+const KEY_LABELS: Record<string, string> = { wonder_sku: "WSKU" };
+
 export function humanizeKey(k: string): string {
+  if (KEY_LABELS[k]) return KEY_LABELS[k];
   return k
     .split("_")
     .map((w) => KEY_ACRONYMS[w] ?? w.charAt(0).toUpperCase() + w.slice(1))
