@@ -19,6 +19,7 @@ from ..jobs import run_validation
 from .. import waste_cache
 from ..status_map import APP_TO_JIRA, CLOSED_STATES as CLOSED_AT_STATES
 from .contract import build_bootstrap, latest_run_date
+from .identity import CurrentUser, current_user
 
 router = APIRouter(prefix="/api")
 
@@ -121,6 +122,12 @@ class XferAgingBody(BaseModel):
         if v < 0 or v > 365:
             raise ValueError("days must be between 0 and 365")
         return v
+
+
+@router.get("/me")
+def me(user: CurrentUser = Depends(current_user)):
+    """The signed-in user, for the console's top bar. 401 when Easy Auth sent no user."""
+    return user.to_json()
 
 
 @router.get("/health")
@@ -247,14 +254,14 @@ def update_waste_combos(body: WasteCombosBody, db=Depends(get_db)):
 
 
 @router.put("/retention")
-def update_retention(body: RetentionBody, db=Depends(get_db)):
+def update_retention(body: RetentionBody, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
     """Set how many days closed / auto-closed tickets are kept before the daily run purges them
     (0 = keep forever). Persists to app_setting + an audit log."""
     from .. import retention
     before = retention.get_retention_days(db)
     after = retention.set_retention_days(db, body.days)
     if before != after:
-        db.add(AuditLog(actor="Mike Dietrich", action="edit_retention", entity="app_setting",
+        db.add(AuditLog(actor=user.name, action="edit_retention", entity="app_setting",
                         entity_id=retention.RETENTION_KEY, before={"days": before},
                         after={"days": after}, at=_now()))
     db.commit()
@@ -370,7 +377,7 @@ def transfer_breakdown_route(pk: int, db=Depends(get_db)):
 
 
 @router.post("/exceptions/{pk}/transition")
-def transition(pk: int, body: TransitionBody, db=Depends(get_db)):
+def transition(pk: int, body: TransitionBody, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
     """Change the ticket's status from the workbench and push the transition to Jira."""
     e = _get_error(db, pk)
     jira_name = APP_TO_JIRA.get(body.to, body.to)
@@ -379,22 +386,22 @@ def transition(pk: int, body: TransitionBody, db=Depends(get_db)):
     e.status = body.to
     e.resolved_at = (e.resolved_at or at) if body.to in CLOSED_AT_STATES else None  # clear on reopen
     db.add(TicketEvent(error_id=e.id, jira_issue_key=e.jira_issue_key, from_status=prev, to_status=body.to,
-                       actor="Mike Dietrich", occurred_at=at, note="Status changed in the workbench."))
-    db.add(AuditLog(actor="Mike Dietrich", action="transition", entity="error", entity_id=str(e.id),
+                       actor=user.name, occurred_at=at, note="Status changed in the workbench."))
+    db.add(AuditLog(actor=user.name, action="transition", entity="error", entity_id=str(e.id),
                     before={"status": prev}, after={"status": body.to}, at=at))
     db.commit()
     return {"ok": True, "status": e.status, "jiraSynced": synced}
 
 
 @router.post("/exceptions/{pk}/assign")
-def assign(pk: int, body: AssignBody, db=Depends(get_db)):
+def assign(pk: int, body: AssignBody, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
     e = _get_error(db, pk)
     before = e.routed_assignee
     e.routed_assignee = body.assignee
     db.add(TicketEvent(error_id=e.id, jira_issue_key=e.jira_issue_key, from_status=e.status,
-                       to_status=e.status, actor="Mike Dietrich", occurred_at=_now(),
+                       to_status=e.status, actor=user.name, occurred_at=_now(),
                        note="Assigned to %s (would update the JIRA assignee)." % body.assignee))
-    db.add(AuditLog(actor="Mike Dietrich", action="assign", entity="error", entity_id=str(e.id),
+    db.add(AuditLog(actor=user.name, action="assign", entity="error", entity_id=str(e.id),
                     before={"assignee": before}, after={"assignee": body.assignee}, at=_now()))
     synced = get_ticket_sink().set_assignee(e, body.assignee) if e.jira_issue_key else False
     db.commit()
@@ -428,7 +435,7 @@ def subassign(pk: int, body: SubAssignBody, db=Depends(get_db)):
 
 
 @router.post("/exceptions/{pk}/comment")
-def comment(pk: int, body: CommentBody, db=Depends(get_db)):
+def comment(pk: int, body: CommentBody, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
     """Add a note from the console — posts a comment to the Jira issue and records it on the
     ticket timeline (kind 'Comment') so it persists and shows back in the app."""
     e = _get_error(db, pk)
@@ -437,13 +444,13 @@ def comment(pk: int, body: CommentBody, db=Depends(get_db)):
         raise HTTPException(400, "Empty comment")
     at = _now()
     db.add(TicketEvent(error_id=e.id, jira_issue_key=e.jira_issue_key, from_status="Comment",
-                       to_status="Comment", actor="Mike Dietrich", occurred_at=at, note=text))
-    db.add(AuditLog(actor="Mike Dietrich", action="comment", entity="error", entity_id=str(e.id),
+                       to_status="Comment", actor=user.name, occurred_at=at, note=text))
+    db.add(AuditLog(actor=user.name, action="comment", entity="error", entity_id=str(e.id),
                     before=None, after={"comment": text}, at=at))
     synced = False
     if e.jira_issue_key:
         try:
-            get_ticket_sink().comment(e, "Mike Dietrich (DQ console): " + text)
+            get_ticket_sink().comment(e, "%s (DQ console): %s" % (user.name, text))
             synced = True
         except Exception:  # pragma: no cover - network
             synced = False
@@ -452,16 +459,16 @@ def comment(pk: int, body: CommentBody, db=Depends(get_db)):
 
 
 @router.post("/exceptions/{pk}/resolve")
-def resolve(pk: int, db=Depends(get_db)):
+def resolve(pk: int, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
     e = _get_error(db, pk)
     at = _now()
     e.status, e.resolved_at = "Resolved", at
     db.add(TicketEvent(error_id=e.id, jira_issue_key=e.jira_issue_key, from_status="Open",
-                       to_status="Resolved", actor="Mike Dietrich", occurred_at=at,
+                       to_status="Resolved", actor=user.name, occurred_at=at,
                        note="Marked resolved in the workbench."))
-    db.add(AuditLog(actor="Mike Dietrich", action="resolve", entity="error", entity_id=str(e.id),
+    db.add(AuditLog(actor=user.name, action="resolve", entity="error", entity_id=str(e.id),
                     before={"status": "Open"}, after={"status": "Resolved"}, at=at))
     if e.jira_issue_key:
-        get_ticket_sink().close(e, "Marked resolved in the workbench by Mike Dietrich.")
+        get_ticket_sink().close(e, "Marked resolved in the workbench by %s." % user.name)
     db.commit()
     return {"ok": True, "status": e.status}

@@ -17,14 +17,10 @@ three launch constraints — hosted on Azure instead. Section numbers line up wi
 > AWS path**, which needed Workload Identity Federation to avoid a stored key; Azure's proposal accepts a
 > stored key from the start, so there's no cross-cloud trust setup to build.
 >
-> **2. Does Pavel's team's Azure tenant already have Entra ID SSO? Unconfirmed — needs their answer.**
-> If Pavel's team already runs apps behind Entra ID (App Service/Container Apps "Easy Auth" or an App
-> Registration), that **can fully replace** the current client-side admin password gate
-> (`AdminGate.tsx`, [`wonder-rules-in-code-not-ui`], added in `1ab8c06`, explicitly "not a security
-> boundary") with **zero app code** — Easy Auth is a platform feature that sits in front of the container
-> and requires no MSAL/JWT-validation code in FastAPI or React. §6 below lays out exactly what to ask
-> Pavel's team and what changes once they answer. Until then, this doc (like the GCP/AWS docs) ships
-> **no SSO** and treats it as deferred hardening (§10).
+> **2. SSO: resolved 2026-12-15 — Okta.** Sign-in uses Grubhub's Okta tenant through App Service
+> built-in authentication (Easy Auth) as a custom OpenID Connect provider. The app has no login code; it
+> reads the signed-in user from Easy Auth's headers, and once `AUTH_MODE=easyauth` is set it retires the
+> client-side admin password gate (`AdminGate.tsx`). Setup steps and dev values are in §6.
 
 Scoped to the **three constraints for this launch**, Azure-flavored:
 
@@ -36,7 +32,7 @@ Scoped to the **three constraints for this launch**, Azure-flavored:
 2. **Linked to the client's real Jira** — not the sandbox `dietrichcoding.atlassian.net`. Identical to
    the GCP/AWS docs — Jira is external SaaS and cloud-agnostic.
 3. **No SSO / no permissions for this launch** — public HTTPS endpoint, same posture as the GCP/AWS
-   docs, **unless** §6 resolves in Entra ID's favor before go-live, in which case ship with Easy Auth on
+   docs, **unless** Okta sign-in (§6) is set up before go-live, in which case ship with Easy Auth on
    from day one instead of deferring it.
 
 > **Terraform status.** **Written** — [`infra/terraform-azure/`](../infra/terraform-azure/) is the
@@ -57,7 +53,7 @@ Scoped to the **three constraints for this launch**, Azure-flavored:
 | Runtime identity | Runtime service account | **Managed Identity** (**user-assigned**, shared by the App Service + Function App — see §8.6) — grants Key Vault access, *not* BigQuery access directly |
 | Daily run trigger | Cloud Scheduler → `POST /api/run` | **Azure Functions Timer trigger** → `POST /api/run` (per the client's note) |
 | **BigQuery read** | **Native SA IAM grant (ADC)** | **Stored service-account key**, held in **Key Vault**, read into `GOOGLE_SERVICE_ACCOUNT_JSON` at container start — no cross-cloud identity federation, per the client's own proposal |
-| Auth / SSO | Entra SSO deferred (§10) | **Possibly available now** — Entra ID via Pavel's team's tenant (§6) |
+| Auth / SSO | Entra SSO deferred (§10) | **Okta** (Grubhub tenant) via App Service Easy Auth (§6) |
 | IaC | Terraform (`google` provider) | Terraform (**`azurerm`** provider) — `infra/terraform-azure/` |
 
 Every row is a like-for-like swap except BigQuery auth, which trades AWS's federation complexity for a
@@ -81,7 +77,7 @@ simpler-but-longer-lived credential (a key in Key Vault) — see §10 for the ro
 - [ ] **Client Jira** (identical to GCP §2 / AWS §2): base URL, project key, issue type, a
       service-account Jira user + API token, and the exact **"Done"** transition name.
 - [ ] **Postgres Flexible Server admin password** (you generate; goes into Key Vault, never committed).
-- [ ] **Answer to the Entra ID question (§6)** — this changes whether SSO ships at launch or is deferred.
+- [x] **SSO provider decided (§6)** — Okta (Grubhub tenant), via App Service Easy Auth.
 - [ ] **Go-live cutover date** — the day you flip on daily runs and backfill the baseline (same as
       GCP §7 / AWS §7).
 - [ ] Who owns the Azure subscription / Terraform state going forward if this becomes more than
@@ -214,31 +210,42 @@ the file.**
       Functions-on-Consumption nor Logic Apps have stable outbound IPs, so restricting ingress blocks
       the nightly run unless Easy Auth (§6) is doing the authz instead.
 
-## 6. Entra ID SSO — resolve the client's open question before go-live
+## 6. SSO: Okta via App Service Easy Auth (resolved 2026-12-15)
 
-The client explicitly asked whether Pavel's team's Azure environment already has Entra ID SSO set up,
-since that "could solve our authentication gap without extra work on our end." This is worth resolving
-*before* go-live because the answer changes §5.3 and removes the client-side password gate entirely
-rather than just deferring it again.
+**Decision: Okta, not Entra ID.** Sign-in uses Grubhub's Okta tenant. App Service built-in
+authentication (Easy Auth) handles the login as a **custom OpenID Connect provider**, so the app has
+no login code. It only reads the user Easy Auth passes in the `X-MS-CLIENT-PRINCIPAL*` headers
+(`app/backend/wonder/api/identity.py`).
 
-- [ ] **6.1** Ask Pavel's team directly: *do other apps in this environment sit behind Entra ID
-      (Azure AD) already — e.g. via App Service/Container Apps "Easy Auth," an Application Gateway with
-      Entra auth, or a shared App Registration your apps use?*
-- [ ] **6.2 If yes:** enable **App Service built-in authentication** (Easy Auth — natively
-      Terraformable as `azurerm_linux_web_app_auth_settings_v2`, a smaller lift than the Container Apps
-      equivalent) pointed at the same
-      Entra tenant/App Registration Pavel's team already uses. This is a **platform-level** feature — no
-      MSAL library, no JWT validation code, nothing in FastAPI or React. Once enabled:
-  - [ ] Remove/retire `AdminGate.tsx` and `VITE_ADMIN_PASSWORD` (`app/frontend-react/src/AdminGate.tsx`,
-        added in `1ab8c06`) — Entra ID becomes the real access boundary instead of a client-side password
-        that was explicitly "not a security boundary."
-  - [ ] Flip `allow_unauthenticated = false` in Terraform and re-point the Functions Timer trigger's call
-        to `POST /api/run` to include whatever auth Easy Auth requires for service-to-service calls (a
-        client credential / app role, not a user login).
-- [ ] **6.3 If no (or not yet):** ship this launch exactly like the GCP/AWS docs — no SSO, deferred to
-      §10 — and keep `AdminGate.tsx` as the (non-security) UI gate in the meantime.
-- [ ] **6.4** Either way, note the answer in this doc / a follow-up ticket so the next environment (GCP,
-      permanent Azure, or elsewhere) doesn't have to re-ask the same question.
+| Setting | Dev value | Secret? |
+|---|---|---|
+| Issuer | `https://grubhub.okta.com/oauth2/default` | no |
+| Discovery URL | `https://grubhub.okta.com/oauth2/default/.well-known/openid-configuration` | no |
+| Client ID | `0oa1p74p924XjHSWp0x8` | no |
+| Client secret | app setting `OKTA_CLIENT_SECRET` (Key Vault reference once someone with the role adds it) | **yes** |
+
+Prod gets its own Okta app and values.
+
+- [ ] **6.1 Okta app (Okta admins):** add the sign-in redirect URI
+      `https://<app>.azurewebsites.net/.auth/login/okta/callback` and the sign-out redirect
+      `https://<app>.azurewebsites.net/` to the Okta app, and assign the people who should have access.
+- [ ] **6.2 App setting:** add `OKTA_CLIENT_SECRET` = the client secret (Portal → Environment
+      variables). Never put it in the repo or in chat.
+- [ ] **6.3 Easy Auth (Portal → Authentication → Add identity provider → OpenID Connect):**
+      provider name **`okta`** (the console's sign-in redirect uses `/.auth/login/okta`, so the name must
+      match), metadata URL = the discovery URL above, client ID above, client secret setting
+      `OKTA_CLIENT_SECRET`, scopes `openid profile email`. Restrict access: **Require
+      authentication**, unauthenticated requests: **HTTP 302 redirect** to the `okta` provider. Token
+      store on. (Terraform equivalent: `custom_oidc_v2` in `azurerm_linux_web_app_auth_settings_v2`.)
+- [ ] **6.4 App setting:** `AUTH_MODE=easyauth`, only **after** 6.3 is on. With it on, the console
+      shows the signed-in user, records them on every status change / assignment / note / resolve,
+      hides the Admin password gate (`AdminGate.tsx`), and returns 401 when no user is present. Turning
+      it on without Easy Auth would let anyone send the headers and act as someone else.
+- [ ] **6.5 Nightly run (open):** once sign-in is required, the Functions timer's `POST /api/run`
+      gets redirected to Okta. Okta won't accept the Function's Azure managed-identity token, so pick
+      one: (a) exclude `/api/run` from Easy Auth and require a shared secret header the Function
+      sends, or (b) an Okta client-credentials app for the Function, if Okta's admins allow it.
+- [ ] **6.6** After it works on dev: remove `AdminGate.tsx` and `VITE_ADMIN_PASSWORD`.
 
 ## 7. Daily automation (Azure Functions Timer trigger → `POST /api/run`)
 
@@ -266,8 +273,8 @@ and §7.5 is the reason the trigger needs to be smarter than one POST.
       > App** (Recurrence trigger + HTTP action) instead — same result with zero code and nothing to
       > publish, since Terraform declares the whole workflow. `daily_run_trigger = "none"` provisions
       > no trigger at all.
-- [ ] **7.3** No auth this launch (unless §6 resolves to Entra ID, in which case the Function must send
-      whatever token Easy Auth requires — a client-credentials app role is the standard pattern).
+- [ ] **7.3** Once Okta sign-in (§6) is required, the Function can't reach `POST /api/run` without
+      one of the options in §6.5.
 - [ ] **7.4** The console polls `GET /api/runinfo` and shows a refresh banner when the run date advances
       — no extra wiring, unchanged.
 
@@ -370,8 +377,8 @@ Same intent as GCP §9 / AWS §9:
 
 Same trade-offs as GCP §10 / AWS §10, Azure-flavored:
 
-- **Auth / SSO:** resolved (hopefully) by §6. If deferred, the App Service URL is public — anyone with
-  it can trigger `POST /api/run` (real Jira tickets). Revisit as soon as §6's answer comes back.
+- **Auth / SSO:** Okta, set up per §6. Until it's on, the App Service URL is public — anyone with
+  it can trigger `POST /api/run` (real Jira tickets). Turn it on as soon as §6 is done.
 - **BigQuery credential:** a **stored key in Key Vault**, not a federated/short-lived token (the client's
   own proposal, and the simpler path). Put **key rotation** on the follow-up list from day one — this is
   the one place Azure is *less* hardened by default than the AWS-WIF path, and it's worth flagging to the
@@ -403,5 +410,5 @@ Same trade-offs as GCP §10 / AWS §10, Azure-flavored:
       and that a resolved item **auto-closes** on the next run.
 - [ ] **11.6** Confirm the Azure Functions Timer trigger fires on schedule and advances the run date
       (refresh banner).
-- [ ] **11.7** If §6 resolved to Entra ID: confirm an unauthenticated request is rejected and an
+- [ ] **11.7** With Okta sign-in on (§6): confirm an unauthenticated request is rejected and an
       authenticated one succeeds, and that `AdminGate.tsx` has been removed/retired.

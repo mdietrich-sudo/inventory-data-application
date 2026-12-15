@@ -129,6 +129,18 @@ class Settings(BaseSettings):
     # --- Dev server ---
     cors_origins: str = "*"
 
+    # --- Sign-in (who is using the console) ---
+    # Sign-in itself is App Service built-in authentication ("Easy Auth") in front of the app, set up
+    # as a custom OpenID Connect provider against Okta (dev: grubhub.okta.com/oauth2/default). The app
+    # has no login code. It only reads the signed-in user that Easy Auth passes in request headers.
+    # "none":     no sign-in (local dev, or before Easy Auth is on). Everyone acts as dev_user_*.
+    # "easyauth": read the user from Easy Auth's X-MS-CLIENT-PRINCIPAL* headers. Only turn this on
+    #             once Easy Auth is enabled. Easy Auth strips those headers from incoming requests,
+    #             but without it anyone could send them and act as someone else.
+    auth_mode: str = "none"
+    dev_user_name: str = "Mike Dietrich"
+    dev_user_email: Optional[str] = None
+
     # --- Daily scheduler (localhost stand-in for Cloud Scheduler) ---
     # Off by default; at go-live leave this off and let Cloud Scheduler drive POST /api/run instead
     # (so the job isn't double-triggered). When on, the backend runs the prior-day validation nightly.

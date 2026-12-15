@@ -8,6 +8,19 @@ export async function getBootstrap(): Promise<Bootstrap> {
   return r.json();
 }
 
+export type Me = { name: string; email: string | null; authMode: "none" | "easyauth" };
+
+// The signed-in user (Okta via App Service Easy Auth). A 401 means the Easy Auth session has
+// lapsed, so send the browser back through the login and return here.
+export async function getMe(): Promise<Me> {
+  const r = await fetch(`${API}/me`);
+  if (r.status === 401) {
+    location.href = "/.auth/login/okta?post_login_redirect_uri=" + encodeURIComponent(location.pathname + location.hash);
+  }
+  if (!r.ok) throw new Error(`me failed: ${r.status}`);
+  return r.json();
+}
+
 export async function getRunInfo(): Promise<{ runDate: string }> {
   const r = await fetch(`${API}/runinfo`);
   if (!r.ok) throw new Error(`runinfo failed: ${r.status}`);

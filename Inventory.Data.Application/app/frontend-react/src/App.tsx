@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import type { Bootstrap, Drill, Exception } from "./types";
-import { getBootstrap, getRunInfo, apiPost } from "./api";
+import { getBootstrap, getRunInfo, getMe, apiPost } from "./api";
+import type { Me } from "./api";
 import { metrics } from "./lib";
 import { Dashboard } from "./Dashboard";
 import { Workbench } from "./Workbench";
@@ -45,11 +46,19 @@ export function App() {
   const [drill, setDrill] = useState<Drill>(null);
   const [openPk, setOpenPk] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  // Admin is behind a soft password gate (MVP has no real auth). Unlock persists for the browser
-  // session so the user isn't re-prompted every time they revisit the tab.
-  const [adminUnlocked, setAdminUnlocked] = useState<boolean>(() => {
+  // Signed-in user for the top bar. With Easy Auth (Okta) on, sign-in is the real access boundary,
+  // so the soft Admin password gate below is skipped.
+  const [me, setMe] = useState<Me | null>(null);
+  const [meChecked, setMeChecked] = useState(false);   // don't flash the gate before we know
+  useEffect(() => {
+    getMe().then(setMe).catch(() => { /* top bar just stays blank */ }).finally(() => setMeChecked(true));
+  }, []);
+  // Without sign-in, Admin is behind a soft password gate (not a security boundary). Unlock persists
+  // for the browser session so the user isn't re-prompted every time they revisit the tab.
+  const [gateUnlocked, setAdminUnlocked] = useState<boolean>(() => {
     try { return sessionStorage.getItem("admin_unlocked") === "1"; } catch { return false; }
   });
+  const adminUnlocked = gateUnlocked || me?.authMode === "easyauth";
   const unlockAdmin = useCallback(() => {
     try { sessionStorage.setItem("admin_unlocked", "1"); } catch { /* private mode — session-only */ }
     setAdminUnlocked(true);
@@ -166,7 +175,12 @@ export function App() {
 
       <header className="topbar">
         <span className="spacer" />
-        <span className="user"><span className="avatar">MD</span> Mike Dietrich · Accounting</span>
+        {me && (
+          <span className="user" title={me.email ?? undefined}>
+            <span className="avatar">{initials(me.name)}</span> {me.name}
+            {me.authMode === "easyauth" && <a className="signout" href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>}
+          </span>
+        )}
       </header>
 
       <nav className="sidebar" aria-label="Primary">
@@ -194,7 +208,7 @@ export function App() {
         {view === "admin" && adminUnlocked && <Admin data={data} refresh={load} busy={busy} onRun={runValidation} onSync={() => runAction("sync", "/sync")} />}
       </main>
 
-      {view === "admin" && !adminUnlocked && (
+      {view === "admin" && !adminUnlocked && meChecked && (
         <AdminGate onUnlock={unlockAdmin} onCancel={() => setView("dashboard")} />
       )}
 
@@ -252,4 +266,9 @@ export function App() {
 
 function NavItem({ active, onClick, icon, label, badge }: { active: boolean; onClick: () => void; icon: string; label: string; badge?: number }) {
   return <button className={"nav-item" + (active ? " active" : "")} onClick={onClick}><span className="nico">{icon}</span> {label}{badge != null && <span className="badge">{badge}</span>}</button>;
+}
+
+function initials(name: string): string {
+  const parts = name.replace(/@.*/, "").split(/[\s._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
 }
