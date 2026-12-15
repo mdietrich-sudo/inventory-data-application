@@ -70,7 +70,17 @@ locals {
     APP_DB_URL                  = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.app_db_url.versionless_id})"
     JIRA_API_TOKEN              = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.jira_api_token.versionless_id})"
     GOOGLE_SERVICE_ACCOUNT_JSON = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.bq_service_account_json.versionless_id})"
+    RUN_TRIGGER_SECRET          = local.run_trigger_secret_ref
   }
+  run_trigger_secret_ref = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.run_trigger_secret.versionless_id})"
+
+  # Okta sign-in through App Service Easy Auth (GO-LIVE-AZURE.md §6). Off until okta_client_id is set.
+  # Easy Auth names the secret's app setting after the provider: OKTA_PROVIDER_AUTHENTICATION_SECRET.
+  okta_enabled = var.okta_client_id != null
+  okta_settings = local.okta_enabled ? {
+    AUTH_MODE                           = "easyauth"
+    OKTA_PROVIDER_AUTHENTICATION_SECRET = "@Microsoft.KeyVault(SecretUri=${azurerm_key_vault_secret.okta_client_secret[0].versionless_id})"
+  } : {}
 
   app_url = "https://${azurerm_linux_web_app.app.default_hostname}"
 }
@@ -216,6 +226,29 @@ resource "azurerm_key_vault_secret" "bq_service_account_json" {
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
 }
 
+# Shared secret between the nightly Function and the app's /api/scheduled/* endpoints, which Easy
+# Auth leaves open because the Function can't sign in to Okta (§6.5). Generated here, so nobody has to
+# handle it; rotate with `terraform apply -replace=random_password.run_trigger_secret`.
+resource "random_password" "run_trigger_secret" {
+  length  = 48
+  special = false
+}
+
+resource "azurerm_key_vault_secret" "run_trigger_secret" {
+  name         = "run-trigger-secret"
+  value        = random_password.run_trigger_secret.result
+  key_vault_id = azurerm_key_vault.kv.id
+  depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+}
+
+resource "azurerm_key_vault_secret" "okta_client_secret" {
+  count        = local.okta_enabled ? 1 : 0
+  name         = "okta-client-secret"
+  value        = var.okta_client_secret
+  key_vault_id = azurerm_key_vault.kv.id
+  depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+}
+
 # --- Log Analytics ---
 # Container Apps *required* a workspace (it was the environment's log sink). App Service doesn't, but
 # without one the only logs are the short-lived filesystem stream — so keep it and wire a diagnostic
@@ -332,7 +365,34 @@ resource "azurerm_linux_web_app" "app" {
     },
     # --- Secrets, as Key Vault references resolved by the user-assigned identity ---
     local.kv_refs,
+    local.okta_settings,
   )
+
+  # Okta sign-in (GO-LIVE-AZURE.md §6). Everything needs a signed-in user except the nightly
+  # trigger's two endpoints (they check RUN_TRIGGER_SECRET themselves) and the health probe.
+  dynamic "auth_settings_v2" {
+    for_each = local.okta_enabled ? [1] : []
+    content {
+      auth_enabled           = true
+      require_authentication = true
+      unauthenticated_action = "RedirectToLoginPage"
+      default_provider       = "okta"
+      excluded_paths         = ["/api/scheduled/run", "/api/scheduled/runinfo", "/api/health"]
+
+      custom_oidc_v2 {
+        # The console's sign-in redirect is /.auth/login/okta, so keep this name.
+        name                          = "okta"
+        client_id                     = var.okta_client_id
+        openid_configuration_endpoint = "${trimsuffix(var.okta_issuer, "/")}/.well-known/openid-configuration"
+        scopes                        = ["openid", "profile", "email"]
+        name_claim_type               = "name"
+      }
+
+      login {
+        token_store_enabled = true
+      }
+    }
+  }
 
   # Surfaces container stdout in `az webapp log tail` / the portal log stream. The diagnostic
   # setting below is what retains it for querying.
@@ -380,11 +440,11 @@ resource "azurerm_monitor_diagnostic_setting" "app" {
 
 # `allow_unauthenticated = false` on its own does NOT protect the console — it only narrows ingress
 # to var.ingress_allowed_ip_ranges. With an empty list the app stays reachable by anyone, which is
-# almost certainly not what was intended. Warn rather than fail: the legitimate false-with-empty-list
-# case is "Entra ID Easy Auth is configured" (§6), which this module can't detect.
+# almost certainly not what was intended. Warn rather than fail. With Okta sign-in on (§6), sign-in is
+# the access boundary and an empty allowlist is fine.
 check "ingress_is_actually_restricted" {
   assert {
-    condition     = var.allow_unauthenticated || length(var.ingress_allowed_ip_ranges) > 0
-    error_message = "allow_unauthenticated=false but ingress_allowed_ip_ranges is empty: ingress is still open to the internet. Add the client's CIDRs, or configure Entra ID Easy Auth on the App Service (GO-LIVE-AZURE.md §6 — now a first-class App Service feature, azurerm_linux_web_app_auth_settings_v2)."
+    condition     = var.allow_unauthenticated || length(var.ingress_allowed_ip_ranges) > 0 || local.okta_enabled
+    error_message = "allow_unauthenticated=false but ingress_allowed_ip_ranges is empty: ingress is still open to the internet. Add the client's CIDRs, or turn on Okta sign-in by setting okta_client_id (GO-LIVE-AZURE.md §6)."
   }
 }

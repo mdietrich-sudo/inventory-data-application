@@ -1,15 +1,20 @@
 """Nightly Wonder DQ validation trigger (docs/GO-LIVE-AZURE.md §7).
 
-One timer, one POST. All the logic lives in the console's own `/api/run` endpoint
+One timer, one POST. All the logic lives in the console's own run endpoint
 (wonder/api/routes.py -> run_daily), exactly as it does behind Cloud Scheduler on GCP. Nothing here
 is Wonder-specific beyond the URL paths.
+
+The console sits behind Okta sign-in (App Service Easy Auth), which this Function can't do. So it
+calls the trigger's own endpoints, /api/scheduled/run and /api/scheduled/runinfo: Easy Auth
+excludes those two paths, and the app checks the shared RUN_TRIGGER_SECRET in an X-Run-Secret header
+instead (docs/GO-LIVE-AZURE.md §6.5).
 
 The only reason this isn't four lines is the App Service front end: it drops any HTTP request that
 sends no response bytes for ~230 seconds, and that limit is not configurable. `/api/run` blocks for
 ~15 minutes, so a *successful* run still hands us a 502/504 or a dropped socket. So:
 
-  1. POST /api/run and accept that we probably won't get the response body.
-  2. If it's cut off, poll GET /api/runinfo until `runDate` advances past what it was before the
+  1. POST /api/scheduled/run and accept that we probably won't get the response body.
+  2. If it's cut off, poll GET /api/scheduled/runinfo until `runDate` advances past what it was before the
      POST — that's positive confirmation the run completed.
   3. Never raise on a timeout. A raised exception marks the timer invocation failed, and a retry
      would fire a SECOND concurrent validation run — duplicate Jira churn is worse than an
@@ -22,6 +27,7 @@ docs/GO-LIVE-AZURE.md §7.5.
 
 Config comes from app settings that Terraform sets (see scheduler.tf):
   TARGET_URL                     base URL of the App Service
+  RUN_TRIGGER_SECRET             shared secret the app expects in X-Run-Secret (Key Vault reference)
   DAILY_RUN_SCHEDULE             NCRONTAB expression, interpreted in WEBSITE_TIME_ZONE
   DAILY_RUN_POLL_BUDGET_SECONDS  how long to poll for confirmation (0 disables)
 """
@@ -56,19 +62,23 @@ def _poll_budget() -> int:
         return 480
 
 
+def _auth_headers() -> dict:
+    return {"X-Run-Secret": os.environ["RUN_TRIGGER_SECRET"]}
+
+
 def _run_date(base: str):
-    """Current `runDate` from GET /api/runinfo, or None if it can't be read."""
+    """Current `runDate` from GET /api/scheduled/runinfo, or None if it can't be read."""
     try:
-        request = urllib.request.Request(f"{base}/api/runinfo", method="GET")
+        request = urllib.request.Request(f"{base}/api/scheduled/runinfo", method="GET", headers=_auth_headers())
         with urllib.request.urlopen(request, timeout=RUNINFO_TIMEOUT_SECONDS) as response:
             return json.loads(response.read().decode("utf-8", "replace")).get("runDate")
     except (urllib.error.URLError, OSError, ValueError, TypeError) as exc:
-        logging.warning("GET %s/api/runinfo failed: %s", base, exc)
+        logging.warning("GET %s/api/scheduled/runinfo failed: %s", base, exc)
         return None
 
 
 def _confirm(base: str, before, deadline: float) -> bool:
-    """Poll /api/runinfo until the run date moves past `before`. True = the run demonstrably finished."""
+    """Poll /api/scheduled/runinfo until the run date moves past `before`. True = the run demonstrably finished."""
     while time.monotonic() < deadline:
         time.sleep(min(POLL_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
         current = _run_date(base)
@@ -86,7 +96,7 @@ def _confirm(base: str, before, deadline: float) -> bool:
 )
 def daily_run(timer: func.TimerRequest) -> None:
     base = os.environ["TARGET_URL"].rstrip("/")
-    url = f"{base}/api/run"
+    url = f"{base}/api/scheduled/run"
 
     if timer.past_due:
         logging.warning("Timer is past due; running the daily validation now.")
@@ -99,7 +109,7 @@ def daily_run(timer: func.TimerRequest) -> None:
         url,
         data=b"{}",
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **_auth_headers()},
     )
 
     started = time.monotonic()
@@ -112,18 +122,19 @@ def daily_run(timer: func.TimerRequest) -> None:
             # The front end gave up on a slow backend. The run itself is almost certainly still going.
             logging.warning(
                 "POST %s returned HTTP %s after %.0fs — App Service front-end timeout, not a run "
-                "failure. Polling /api/runinfo for confirmation. Detail: %s",
+                "failure. Polling /api/scheduled/runinfo for confirmation. Detail: %s",
                 url, exc.code, time.monotonic() - started, detail,
             )
             _report(base, before, started)
             return
-        # A real application error (400 from run_daily, 401/403, 404) — surface it.
+        # A real application error (400 from run_daily, 401/403 = wrong or unset RUN_TRIGGER_SECRET, 404) —
+        # surface it.
         logging.error("POST %s failed: HTTP %s %s", url, exc.code, detail)
         raise
     except (socket.timeout, TimeoutError, http.client.IncompleteRead) as exc:
         logging.warning(
             "POST %s was cut off after %.0fs (%s) — expected while /api/run blocks for ~15 min. "
-            "Polling /api/runinfo for confirmation.", url, time.monotonic() - started, exc,
+            "Polling /api/scheduled/runinfo for confirmation.", url, time.monotonic() - started, exc,
         )
         _report(base, before, started)
         return
@@ -132,7 +143,7 @@ def daily_run(timer: func.TimerRequest) -> None:
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
             logging.warning(
                 "POST %s timed out after %.0fs — expected while /api/run blocks for ~15 min. "
-                "Polling /api/runinfo for confirmation.", url, time.monotonic() - started,
+                "Polling /api/scheduled/runinfo for confirmation.", url, time.monotonic() - started,
             )
             _report(base, before, started)
             return

@@ -140,6 +140,10 @@ class Settings(BaseSettings):
     auth_mode: str = "none"
     dev_user_name: str = "Mike Dietrich"
     dev_user_email: Optional[str] = None
+    # Shared secret for the nightly trigger (the Azure Function). It calls /api/scheduled/run and
+    # /api/scheduled/runinfo, which are excluded from Easy Auth (the Function can't sign in to Okta)
+    # and require this value in the X-Run-Secret header instead. Unset = those endpoints refuse (403).
+    run_trigger_secret: Optional[str] = None
 
     # --- Daily scheduler (localhost stand-in for Cloud Scheduler) ---
     # Off by default; at go-live leave this off and let Cloud Scheduler drive POST /api/run instead

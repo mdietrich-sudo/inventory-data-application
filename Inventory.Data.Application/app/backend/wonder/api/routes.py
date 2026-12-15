@@ -19,7 +19,7 @@ from ..jobs import run_validation
 from .. import waste_cache
 from ..status_map import APP_TO_JIRA, CLOSED_STATES as CLOSED_AT_STATES
 from .contract import build_bootstrap, latest_run_date
-from .identity import CurrentUser, current_user
+from .identity import CurrentUser, current_user, require_run_trigger_secret
 
 router = APIRouter(prefix="/api")
 
@@ -150,8 +150,12 @@ def runinfo(db=Depends(get_db)):
     return {"runDate": latest_run_date(db)}
 
 
-@router.post("/run")
+@router.post("/run", dependencies=[Depends(current_user)])   # signed-in users only, when sign-in is on
 def run(body: Optional[RunBody] = None, db=Depends(get_db)):
+    return _run(body, db)
+
+
+def _run(body: Optional[RunBody], db):
     from ..jobs.daily import run_daily
     try:
         run = run_daily(db, body.run_date if body else None)
@@ -159,6 +163,19 @@ def run(body: Optional[RunBody] = None, db=Depends(get_db)):
         raise HTTPException(400, str(e))
     return {"ran": run.run_date, "scanned": run.rows_scanned, "seen": run.error_count,
             "new": run.new_count, "autoClosed": run.autoclosed_count}
+
+
+# The nightly trigger's own copies of /run and /runinfo. Easy Auth excludes these two paths, because
+# the Function can't sign in to Okta, so they take the shared X-Run-Secret header instead. The
+# console keeps using /run and /runinfo behind sign-in. (GO-LIVE-AZURE.md §6.5)
+@router.post("/scheduled/run", dependencies=[Depends(require_run_trigger_secret)])
+def scheduled_run(body: Optional[RunBody] = None, db=Depends(get_db)):
+    return _run(body, db)
+
+
+@router.get("/scheduled/runinfo", dependencies=[Depends(require_run_trigger_secret)])
+def scheduled_runinfo(db=Depends(get_db)):
+    return runinfo(db)
 
 
 @router.patch("/rules/{rule_id}")

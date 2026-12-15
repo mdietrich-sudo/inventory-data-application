@@ -10,11 +10,12 @@ With settings.auth_mode == "none" (local dev, or before Easy Auth is enabled) ev
 settings.dev_user_name.
 """
 import base64
+import hmac
 import json
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from fastapi import HTTPException, Request
+from fastapi import Header, HTTPException, Request
 
 from ..config import settings
 
@@ -83,3 +84,16 @@ def current_user(request: Request) -> CurrentUser:
     if user is None:
         raise HTTPException(401, "Not signed in")
     return user
+
+
+def require_run_trigger_secret(x_run_secret: Optional[str] = Header(None)) -> None:
+    """FastAPI dependency for the nightly trigger's endpoints, which sit outside Easy Auth.
+
+    Unconfigured is 403, not 503: the Function treats 502/503/504 as "the front end cut the
+    request off, the run is still going" and would poll instead of failing loudly.
+    """
+    expected = settings.run_trigger_secret
+    if not expected:
+        raise HTTPException(403, "Scheduled trigger is not configured (RUN_TRIGGER_SECRET is unset)")
+    if not x_run_secret or not hmac.compare_digest(x_run_secret.encode(), expected.encode()):
+        raise HTTPException(401, "Bad or missing X-Run-Secret")

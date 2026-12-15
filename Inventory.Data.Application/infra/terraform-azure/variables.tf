@@ -56,7 +56,7 @@ variable "image" {
 }
 
 variable "allow_unauthenticated" {
-  description = "Expose the App Service publicly with no auth. NO SSO this launch (GO-LIVE-AZURE.md §5.3): true leaves ingress open to the internet. Set false + configure Entra ID Easy Auth (§6) at go-live; false alone only narrows ingress to var.ingress_allowed_ip_ranges (site_config.ip_restriction), it does NOT add auth. On App Service, Easy Auth is a native resource (azurerm_linux_web_app_auth_settings_v2) — easier than it was on Container Apps."
+  description = "Expose the App Service publicly with no auth. NO SSO this launch (GO-LIVE-AZURE.md §5.3): true leaves ingress open to the internet. Sign-in is separate: set okta_client_id (§6). false alone only narrows ingress to var.ingress_allowed_ip_ranges (site_config.ip_restriction), it does NOT add auth."
   type        = bool
   default     = false
 }
@@ -265,6 +265,31 @@ variable "jira_api_token" {
   description = "Jira API token. Provide via TF_VAR_jira_api_token (env) — never commit it."
   type        = string
   sensitive   = true
+}
+
+# --- Okta sign-in via App Service Easy Auth (GO-LIVE-AZURE.md §6) ---
+variable "okta_client_id" {
+  description = "Client ID of the environment's Okta app (dev: 0oa1p74p924XjHSWp0x8). null leaves sign-in off and the app in AUTH_MODE=none."
+  type        = string
+  default     = null
+}
+
+variable "okta_issuer" {
+  description = "Okta issuer URI (Grubhub: https://grubhub.okta.com/oauth2/default)."
+  type        = string
+  default     = "https://grubhub.okta.com/oauth2/default"
+}
+
+variable "okta_client_secret" {
+  description = "Okta app client secret. Provide via TF_VAR_okta_client_secret (env) — never commit it. Required when okta_client_id is set."
+  type        = string
+  sensitive   = true
+  default     = null
+
+  validation {
+    condition     = var.okta_client_id == null || var.okta_client_secret != null
+    error_message = "okta_client_id is set but okta_client_secret is not: export TF_VAR_okta_client_secret."
+  }
 }
 
 # --- Daily validation run (-> POST /api/run) ---

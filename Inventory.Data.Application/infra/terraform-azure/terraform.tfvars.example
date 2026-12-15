@@ -64,4 +64,9 @@ jira_issue_type  = "Task"
 
 # db_password                 -> set via TF_VAR_db_password
 # jira_api_token              -> set via TF_VAR_jira_api_token
+# okta_client_secret          -> set via TF_VAR_okta_client_secret (only with okta_client_id)
 # google_service_account_json -> set via TF_VAR_google_service_account_json
+
+# --- Okta sign-in (GO-LIVE-AZURE.md §6). Leave okta_client_id unset to keep sign-in off. ---
+# okta_client_id = "0oa1p74p924XjHSWp0x8"   # dev Okta app
+# okta_issuer    = "https://grubhub.okta.com/oauth2/default"

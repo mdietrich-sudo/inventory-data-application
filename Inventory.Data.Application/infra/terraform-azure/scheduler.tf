@@ -33,7 +33,7 @@
 # resource, so it would be a deploy-time step rather than Terraform.
 
 locals {
-  run_uri = "${local.app_url}/api/run"
+  run_uri = "${local.app_url}/api/scheduled/run"
 
   # Functions NCRONTAB is 6-field (seconds first); Logic Apps take hour/minute lists.
   ncrontab = "0 ${var.scheduler_minute} ${var.scheduler_hour} * * *"
@@ -85,6 +85,10 @@ resource "azurerm_linux_function_app" "daily_run" {
     identity_ids = [azurerm_user_assigned_identity.app.id]
   }
 
+  # Resolve RUN_TRIGGER_SECRET's Key Vault reference with the user-assigned identity (it already has
+  # Key Vault Secrets User). Without this the reference silently resolves empty.
+  key_vault_reference_identity_id = azurerm_user_assigned_identity.app.id
+
   site_config {
     application_stack {
       python_version = var.function_python_version
@@ -96,7 +100,9 @@ resource "azurerm_linux_function_app" "daily_run" {
     # Required for the Python v2 programming model used by ./functions/daily_run.
     AzureWebJobsFeatureFlags = "EnableWorkerIndexing"
     # The function reads these; nothing about the schedule or the URL is baked into the code.
-    TARGET_URL         = local.app_url
+    TARGET_URL = local.app_url
+    # Sent as X-Run-Secret to /api/scheduled/* — the trigger's way past Okta sign-in (§6.5).
+    RUN_TRIGGER_SECRET = local.run_trigger_secret_ref
     DAILY_RUN_SCHEDULE = local.ncrontab
     WEBSITE_TIME_ZONE  = var.scheduler_time_zone
     # How long to keep polling GET /api/runinfo for confirmation after the POST is cut off by the
@@ -148,22 +154,18 @@ resource "azurerm_logic_app_action_http" "post_run" {
 
   headers = {
     "Content-Type" = "application/json"
+    # Logic Apps can't resolve a Key Vault reference here, so the value sits in the workflow
+    # definition. Acceptable for the fallback trigger; the Function keeps it in Key Vault.
+    "X-Run-Secret" = random_password.run_trigger_secret.result
   }
 
   depends_on = [azurerm_logic_app_trigger_recurrence.daily]
 }
 
-# NOTE (§6/§7.3): both options call /api/run unauthenticated, which is only acceptable while the
-# console itself is unauthenticated. When Entra ID Easy Auth is enabled:
-#   - functions: have the function fetch a token for the app registration via its managed identity
-#                (client-credentials / app role) and send it as a Bearer header;
-#   - logicapp:  add an "Authentication" block of type ManagedServiceIdentity to the HTTP action;
-#   - and add the trigger's principal to var.ingress_allowed_ip_ranges' replacement (Easy Auth
-#     handles the authz, so the IP allowlist can go away).
-# On App Service, Easy Auth is azurerm_linux_web_app_auth_settings_v2 — a native resource, so this
-# is a smaller lift than it was on Container Apps.
+# NOTE (§6.5): Okta sign-in (Easy Auth) can't be passed by either trigger, so both call
+# /api/scheduled/run — excluded from Easy Auth in main.tf — with the shared X-Run-Secret header.
 #
 # Either trigger also has to be reachable: when allow_unauthenticated=false the IP allowlist on the
 # App Service applies to the trigger too, and neither Functions-on-Consumption nor Logic Apps have
-# stable outbound IPs. Entra ID Easy Auth (above) is the answer; an IP allowlist and a cron trigger
-# do not compose.
+# stable outbound IPs. Okta sign-in plus the shared secret (above) is the answer; an IP allowlist and a
+# cron trigger do not compose.

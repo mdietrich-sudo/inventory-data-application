@@ -222,29 +222,37 @@ no login code. It only reads the user Easy Auth passes in the `X-MS-CLIENT-PRINC
 | Issuer | `https://grubhub.okta.com/oauth2/default` | no |
 | Discovery URL | `https://grubhub.okta.com/oauth2/default/.well-known/openid-configuration` | no |
 | Client ID | `0oa1p74p924XjHSWp0x8` | no |
-| Client secret | app setting `OKTA_CLIENT_SECRET` (Key Vault reference once someone with the role adds it) | **yes** |
+| Client secret | app setting `OKTA_PROVIDER_AUTHENTICATION_SECRET` (Easy Auth names it after the provider; Key Vault reference once someone with the role adds it) | **yes** |
+| Nightly trigger secret | app setting `RUN_TRIGGER_SECRET` on the web app **and** the Function (same value) | **yes** |
 
-Prod gets its own Okta app and values.
+Prod gets its own Okta app and values. Terraform (`infra/terraform-azure`) does all of 6.2–6.5 when
+`okta_client_id` is set; the manual steps below are for an environment Terraform doesn't manage.
 
 - [ ] **6.1 Okta app (Okta admins):** add the sign-in redirect URI
       `https://<app>.azurewebsites.net/.auth/login/okta/callback` and the sign-out redirect
       `https://<app>.azurewebsites.net/` to the Okta app, and assign the people who should have access.
-- [ ] **6.2 App setting:** add `OKTA_CLIENT_SECRET` = the client secret (Portal → Environment
-      variables). Never put it in the repo or in chat.
+- [ ] **6.2 Trigger secret:** generate a long random value (e.g. `openssl rand -hex 24`) and set it
+      as `RUN_TRIGGER_SECRET` on both the web app and the nightly Function app. Deploy the app code
+      that has `/api/scheduled/*` before the Function code that calls it.
 - [ ] **6.3 Easy Auth (Portal → Authentication → Add identity provider → OpenID Connect):**
       provider name **`okta`** (the console's sign-in redirect uses `/.auth/login/okta`, so the name must
-      match), metadata URL = the discovery URL above, client ID above, client secret setting
-      `OKTA_CLIENT_SECRET`, scopes `openid profile email`. Restrict access: **Require
-      authentication**, unauthenticated requests: **HTTP 302 redirect** to the `okta` provider. Token
-      store on. (Terraform equivalent: `custom_oidc_v2` in `azurerm_linux_web_app_auth_settings_v2`.)
+      match), metadata URL = the discovery URL above, client ID above, and the client secret (the
+      Portal stores it as `OKTA_PROVIDER_AUTHENTICATION_SECRET`), scopes `openid profile email`.
+      Restrict access: **Require authentication**, unauthenticated requests: **HTTP 302 redirect** to
+      the `okta` provider. Token store on. Then exclude the nightly trigger's paths and the health
+      probe from sign-in. The Add provider screen doesn't ask for these, so set them with the CLI:
+      `az webapp auth update -g <rg> -n <app> --excluded-paths "[\"/api/scheduled/run\",\"/api/scheduled/runinfo\",\"/api/health\"]"`.
+      (Terraform: the `auth_settings_v2` block on `azurerm_linux_web_app.app`.)
 - [ ] **6.4 App setting:** `AUTH_MODE=easyauth`, only **after** 6.3 is on. With it on, the console
       shows the signed-in user, records them on every status change / assignment / note / resolve,
       hides the Admin password gate (`AdminGate.tsx`), and returns 401 when no user is present. Turning
       it on without Easy Auth would let anyone send the headers and act as someone else.
-- [ ] **6.5 Nightly run (open):** once sign-in is required, the Functions timer's `POST /api/run`
-      gets redirected to Okta. Okta won't accept the Function's Azure managed-identity token, so pick
-      one: (a) exclude `/api/run` from Easy Auth and require a shared secret header the Function
-      sends, or (b) an Okta client-credentials app for the Function, if Okta's admins allow it.
+- [ ] **6.5 Nightly run:** the Function can't sign in to Okta, so it calls
+      `POST /api/scheduled/run` and `GET /api/scheduled/runinfo` with the `RUN_TRIGGER_SECRET` in an
+      `X-Run-Secret` header. Those two paths are excluded from Easy Auth (6.3); the app refuses them
+      without the right secret (401), or when no secret is configured (403). The console's own
+      `/api/run` and `/api/runinfo` stay behind sign-in. Check: the next nightly run logs
+      `POST .../api/scheduled/run` and the run date advances.
 - [ ] **6.6** After it works on dev: remove `AdminGate.tsx` and `VITE_ADMIN_PASSWORD`.
 
 ## 7. Daily automation (Azure Functions Timer trigger → `POST /api/run`)
@@ -273,8 +281,8 @@ and §7.5 is the reason the trigger needs to be smarter than one POST.
       > App** (Recurrence trigger + HTTP action) instead — same result with zero code and nothing to
       > publish, since Terraform declares the whole workflow. `daily_run_trigger = "none"` provisions
       > no trigger at all.
-- [ ] **7.3** Once Okta sign-in (§6) is required, the Function can't reach `POST /api/run` without
-      one of the options in §6.5.
+- [ ] **7.3** With Okta sign-in (§6) on, the Function calls `POST /api/scheduled/run` with the
+      shared `RUN_TRIGGER_SECRET` (§6.5) instead of `POST /api/run`.
 - [ ] **7.4** The console polls `GET /api/runinfo` and shows a refresh banner when the run date advances
       — no extra wiring, unchanged.
 

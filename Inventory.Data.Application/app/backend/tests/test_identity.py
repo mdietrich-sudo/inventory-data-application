@@ -50,3 +50,22 @@ def test_me_with_easy_auth(monkeypatch):
     assert c.get("/api/me").status_code == 401
     r = c.get("/api/me", headers={"X-MS-CLIENT-PRINCIPAL": _principal(("name", "Pat Lee"), ("email", "pat@wonder.com"))})
     assert r.json() == {"name": "Pat Lee", "email": "pat@wonder.com", "authMode": "easyauth"}
+
+
+def test_scheduled_endpoints_need_the_trigger_secret(monkeypatch):
+    from wonder.api import routes
+    monkeypatch.setattr(settings, "auth_mode", "easyauth")
+    monkeypatch.setattr(routes, "_run", lambda body, db: {"ran": "2026-12-14"})
+    monkeypatch.setattr(routes, "runinfo", lambda db: {"runDate": "2026-12-14"})
+    c = _client()
+
+    monkeypatch.setattr(settings, "run_trigger_secret", None)            # not configured: refuse
+    assert c.post("/api/scheduled/run", headers={"X-Run-Secret": "anything"}).status_code == 403
+
+    monkeypatch.setattr(settings, "run_trigger_secret", "s3cret")
+    assert c.post("/api/scheduled/run").status_code == 401                # no header
+    assert c.post("/api/scheduled/run", headers={"X-Run-Secret": "wrong"}).status_code == 401
+    ok = {"X-Run-Secret": "s3cret"}
+    assert c.post("/api/scheduled/run", headers=ok, json={}).json() == {"ran": "2026-12-14"}
+    assert c.get("/api/scheduled/runinfo", headers=ok).json() == {"runDate": "2026-12-14"}
+    assert c.post("/api/run", json={}).status_code == 401                 # console's run needs a user
