@@ -69,6 +69,10 @@ export function Workbench({ data, drill, clearDrill, onOpen, refresh }: {
     return out;
   }, [exc, drill, f, sortKey, sortDir]);
 
+  // Denominator = the workbench's scope (open exceptions, plus any closed ones a drill pulls in),
+  // not every exception ever raised — so unfiltered reads "11 of 11", not "11 of 24".
+  const scopeCount = useMemo(() => exc.filter((e) => e.isOpen || (drill && drill.test(e))).length, [exc, drill]);
+
   const sort = (k: string) => { if (sortKey === k) setSortDir((d) => -d); else { setSortKey(k); setSortDir(1); } };
   const toggle = (pk: number) => setSel((p) => { const n = new Set(p); n.has(pk) ? n.delete(pk) : n.add(pk); return n; });
   const allChecked = rows.length > 0 && rows.every((r) => sel.has(r.pk));
@@ -111,7 +115,7 @@ export function Workbench({ data, drill, clearDrill, onOpen, refresh }: {
         <span className="vline" />
         <button className="btn ghost sm" onClick={clearFilters}>Clear filters</button>
         <span className="spacer" />
-        <span className="result-meta" dangerouslySetInnerHTML={{ __html: `Showing <b>${rows.length}</b> of <b>${exc.length}</b> exceptions` }} />
+        <span className="result-meta" dangerouslySetInnerHTML={{ __html: `Showing <b>${rows.length}</b> of <b>${scopeCount}</b> exceptions` }} />
       </div>
 
       {drill && (
