@@ -240,8 +240,19 @@ Prod gets its own Okta app and values. Terraform (`infra/terraform-azure`) does 
       Portal stores it as `OKTA_PROVIDER_AUTHENTICATION_SECRET`), scopes `openid profile email`.
       Restrict access: **Require authentication**, unauthenticated requests: **HTTP 302 redirect** to
       the `okta` provider. Token store on. Then exclude the nightly trigger's paths and the health
-      probe from sign-in. The Add provider screen doesn't ask for these, so set them with the CLI:
-      `az webapp auth update -g <rg> -n <app> --excluded-paths "[\"/api/scheduled/run\",\"/api/scheduled/runinfo\",\"/api/health\"]"`.
+      probe from sign-in. The Add provider screen doesn't ask for these, and `az webapp auth update`
+      has no flag for them, so edit the auth config directly in Cloud Shell (done on dev 2026-12-28;
+      takes ~2 min to apply):
+      ```bash
+      az account set -s <subscription-id>
+      ID=$(az webapp show -g <rg> -n <app> --query id -o tsv)
+      URL="https://management.azure.com$ID/config/authsettingsV2?api-version=2022-03-01"
+      az rest --method get --url "$URL" > auth.json
+      jq '.properties.globalValidation.excludedPaths = ["/api/scheduled/run","/api/scheduled/runinfo","/api/health"]' auth.json > auth-new.json
+      az rest --method put --url "$URL" --body @auth-new.json -o none
+      ```
+      Check: `curl https://<app>.azurewebsites.net/api/scheduled/runinfo` returns the app's own
+      `{"detail":"Bad or missing X-Run-Secret"}`, not a bare 401 with `WWW-Authenticate: Bearer`.
       (Terraform: the `auth_settings_v2` block on `azurerm_linux_web_app.app`.)
 - [ ] **6.4 App setting:** `AUTH_MODE=easyauth`, only **after** 6.3 is on. With it on, the console
       shows the signed-in user, records them on every status change / assignment / note / resolve,
