@@ -61,3 +61,28 @@ export function metrics(exc: Exception[], runDate: string) {
 
 export const SEVRANK: Record<string, number> = { Urgent: 0, High: 1, Medium: 2, Low: 3 };
 export const SYS_PAL = ["#12934A", "#2563EB", "#F59E0B", "#DC2626", "#7C3AED", "#0891B2", "#DB2777", "#65A30D", "#78350F", "#475569"];
+
+// ---- Stale-data check -------------------------------------------------------------------------
+// The nightly run fires at 00:15 Pacific and covers the PRIOR Pacific day, so on Pacific day D the
+// newest runDate should be D-1 once the run has had time to finish (~15 min; allow until 01:00).
+// The page auto-refreshes itself when it can, so falling behind that means it couldn't (most often
+// an Okta session that lapsed overnight) — App shows a banner with a reload button.
+const RUN_DONE_HOUR_PT = 1;
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+export function expectedRunDate(now: Date = new Date()): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
+  }).formatToParts(now).map((x) => [x.type, x.value]));
+  const todayPt = `${p.year}-${p.month}-${p.day}`;
+  return addDays(todayPt, Number(p.hour) >= RUN_DONE_HOUR_PT ? -1 : -2);
+}
+
+// The day the run happened (runDate is the data day it covers, the day before): "Dec 28".
+export const runDayLabel = (runDate: string) =>
+  new Date(addDays(runDate, 1) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });

@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import type { Bootstrap, Drill, Exception } from "./types";
 import { getBootstrap, getRunInfo, getMe, apiPost } from "./api";
 import type { Me } from "./api";
-import { metrics } from "./lib";
+import { metrics, expectedRunDate, runDayLabel } from "./lib";
 import { Dashboard } from "./Dashboard";
 import { Workbench } from "./Workbench";
 import { Closed } from "./Closed";
@@ -102,6 +102,18 @@ export function App() {
     };
   }, []);
 
+  // Out-of-date banner: the auto-refresh above normally keeps the page current, so this only shows
+  // when it couldn't (e.g. the Okta session lapsed overnight and the background check was bounced
+  // to sign-in, or the nightly run itself didn't land). Re-evaluated each minute since "expected"
+  // moves with the clock.
+  const [expected, setExpected] = useState(() => expectedRunDate());
+  useEffect(() => {
+    const tick = () => setExpected(expectedRunDate());
+    const id = setInterval(tick, 60 * 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", tick); };
+  }, []);
+
   // Keep the active view in sync with the URL hash (back/forward, manual edits, direct links).
   useEffect(() => {
     const onHash = () => setViewState(viewFromHash());
@@ -174,13 +186,13 @@ export function App() {
       </div>
 
       <header className="topbar">
-        <span className="spacer" />
-        {me && (
-          <span className="user" title={me.email ?? undefined}>
-            <span className="avatar">{initials(me.name)}</span> {me.name}
-            {me.authMode === "easyauth" && <a className="signout" href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>}
+        {data.meta.runDate < expected && (
+          <span className="stale-banner" role="status">
+            Showing data from: <b>{runDayLabel(data.meta.runDate)}</b>
+            <button type="button" onClick={() => location.reload()}>Reload</button>
           </span>
         )}
+        <span className="spacer" />
       </header>
 
       <nav className="sidebar" aria-label="Primary">
@@ -189,7 +201,6 @@ export function App() {
         <NavItem active={view === "workbench"} onClick={() => goTo("workbench")} icon="▤" label="Exception Workbench" badge={m.open} />
         <NavItem active={view === "closed"} onClick={() => goTo("closed")} icon="✓" label="Closed / Resolved" badge={closedLastRun} />
         <NavItem active={view === "sla"} onClick={() => goTo("sla")} icon="◷" label="Turnaround / SLA" />
-        <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />
         <div className="grow" />
         <div className="legend">
           Severity
@@ -197,6 +208,20 @@ export function App() {
           <div className="lg"><span className="sev-dot High" /> High · 1d SLA</div>
           <div className="lg"><span className="sev-dot Medium" /> Medium · 2d SLA</div>
           <div className="lg"><span className="sev-dot Low" /> Low · 5d SLA</div>
+        </div>
+        {/* Admin sits apart from the day-to-day views, just above the signed-in user (bottom-left). */}
+        <div className="nav-foot">
+          <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />
+          {me && (
+            <div className="user" title={me.email ?? undefined}>
+              <span className="avatar">{initials(me.name)}</span>
+              <span className="who">
+                <span className="name">{me.name}</span>
+                {me.email && <span className="email">{me.email}</span>}
+              </span>
+              {me.authMode === "easyauth" && <a className="signout" href="/.auth/logout?post_logout_redirect_uri=/">Sign out</a>}
+            </div>
+          )}
         </div>
       </nav>
 
