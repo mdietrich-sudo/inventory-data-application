@@ -1220,8 +1220,9 @@ date the PO still hasn't been closed — Procurement needs to receive the balanc
 
 ## PO-09 · PO Missing Price
 
-> **In one sentence:** find **closed** purchase-order lines (dated yesterday) that have **no vendor
-> price** — blank or $0 — so the receipt against them can't be costed into the books.
+> **In one sentence:** find **closed** purchase-order lines (dated yesterday) that **order a quantity**
+> but have **no vendor price** — blank or $0 — so the receipt against them can't be costed into the books.
+> A blank/$0 price on a line that orders 0 is **not** an exception (nothing to cost).
 
 ### At a glance
 
@@ -1242,24 +1243,26 @@ date the PO still hasn't been closed — Procurement needs to receive the balanc
 #### Catalog SQL (the documented definition)
 
 ```sql
--- Purchase PO lines with no usable vendor (supplier) price — receipts can't be costed.
+-- Purchase PO lines that order a qty but have no usable vendor (supplier) price — receipts can't be costed.
 SELECT
   po,
   supplier_sku,
   consumable_sku,
   supplier_name,
   status,
+  supplier_sku_qty,
   supplier_price,
   po_date_utc
 FROM `wonder-dw-prod-brd.inventory.int_ledger_purchase_orders`
 WHERE order_type = 'Purchase'
   AND (supplier_price IS NULL OR supplier_price = 0)
+  AND supplier_sku_qty > 0
 ```
 
 #### Live finder SQL (what runs daily)
 
 ```sql
--- CLOSED Purchase PO lines with a $0/NULL vendor price (can't be costed).
+-- CLOSED Purchase PO lines with a qty (supplier_sku_qty > 0) but a $0/NULL vendor price (can't be costed).
 DECLARE run_date DATE DEFAULT DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY);  -- yesterday
 
 WITH flagged AS (
@@ -1272,10 +1275,12 @@ WITH flagged AS (
     ANY_VALUE(supplier_sku_name) AS supplier_sku_name,
     ANY_VALUE(status)            AS status,
     MIN(supplier_price)          AS supplier_price,
+    SUM(supplier_sku_qty)        AS supplier_sku_qty,
     MIN(po_date_utc)             AS po_date_utc
   FROM `wonder-dw-prod-brd.inventory.int_ledger_purchase_orders`
   WHERE order_type = 'Purchase'
     AND (supplier_price IS NULL OR supplier_price = 0)
+    AND supplier_sku_qty > 0
     AND supplier_sku IS NOT NULL
     AND UPPER(status) = 'CLOSED'
     AND DATE(po_date_utc) = run_date
@@ -1308,6 +1313,9 @@ on the purchase order itself, not comparing it to anything.
    - `order_type = 'Purchase'` — it's an actual purchase (not a transfer).
    - `supplier_price IS NULL OR supplier_price = 0` — **the check**: the vendor price is blank *or*
      zero. Either way there's no real price to cost the receipt with.
+   - `supplier_sku_qty > 0` — **the line actually orders something.** A blank/$0 price on a line that
+     orders 0 (or has no quantity) has nothing to cost, so it isn't an exception. Open tickets whose
+     line turns out to order 0 auto-close on the next run.
    - `supplier_sku IS NOT NULL` — it's a real vendor line (ignore placeholder rows).
    - `UPPER(status) = 'CLOSED'` — **only closed POs.** An open PO might still get its price filled in
      before it's finalized, so flagging it early would be noise; once a PO is *closed* with no price,
@@ -1327,6 +1335,7 @@ on the purchase order itself, not comparing it to anything.
 | Column | Plain meaning | Role in this rule |
 |---|---|---|
 | `supplier_price` | The vendor's price for the line. | **The check** — flag when null or 0. |
+| `supplier_sku_qty` | Quantity ordered, in vendor units. | **Filter** — only lines ordering > 0. |
 | `order_type` | Purchase vs Transfer. | **Filter** — purchases only. |
 | `status` | The PO's lifecycle status. | **Filter** — closed POs only. |
 | `po_date_utc` | The PO's date. | **Filter** — yesterday; also sorts newest-first. |

@@ -57,6 +57,9 @@ def over_receipt(run_date, snap, cur):
 def missing_price(run_date, snap, cur):
     if not cur or cur.get("missing"):
         return None
+    if not cur.get("price"):  # still unpriced, but nothing ordered any more — nothing to cost
+        return _res(run_date, "PO line orders no quantity (supplier_sku_qty = 0) — no vendor price needed.",
+                    [_field("supplier_sku_qty", snap.get("supplier_sku_qty"), cur.get("qty"))])
     return _res(run_date, "Vendor price populated on the PO line.",
                 [_field("supplier_price", snap.get("supplier_price"), cur.get("price"), "$")])
 

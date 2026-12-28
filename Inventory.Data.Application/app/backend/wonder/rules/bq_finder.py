@@ -256,7 +256,8 @@ def _over_receipt(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
 
 def _build_price_sql(backfill: bool, lookback: int, cap: int) -> str:
     """PO-09: CLOSED Purchase PO lines with no usable vendor price (a finalized PO that was never
-    priced — can't be costed). Single-table, cheap. Daily flags lines created on the run-date;
+    priced — can't be costed). Only lines that actually ORDER something count: a NULL/$0 price on a
+    line with supplier_sku_qty = 0 (or NULL) has nothing to cost, so it isn't an exception. Single-table, cheap. Daily flags lines created on the run-date;
     backfill sweeps the lookback window. Age anchors to po_date_utc."""
     proj, dset = settings.gcp_project, settings.bq_dataset
     po = settings.bq_po_table
@@ -269,9 +270,11 @@ def _build_price_sql(backfill: bool, lookback: int, cap: int) -> str:
          ANY_VALUE(po_source_system) AS system, ANY_VALUE(destination_name) AS facility,
          ANY_VALUE(order_type) AS order_type,
          ANY_VALUE(supplier_name) AS supplier_name, ANY_VALUE(supplier_sku_name) AS supplier_sku_name,
-         ANY_VALUE(status) AS status, MIN(supplier_price) AS supplier_price, MIN(po_date_utc) AS po_date_utc
+         ANY_VALUE(status) AS status, MIN(supplier_price) AS supplier_price,
+         SUM(supplier_sku_qty) AS supplier_sku_qty, MIN(po_date_utc) AS po_date_utc
   FROM `{po_proj}.{dset}.{po}`
   WHERE order_type = 'Purchase' AND (supplier_price IS NULL OR supplier_price = 0)
+        AND supplier_sku_qty > 0   -- a qty with no price; a 0-qty line has nothing to cost
         AND supplier_sku IS NOT NULL AND UPPER(status) = 'CLOSED' {date_filter}
   GROUP BY po, supplier_sku),
 ranked AS (
@@ -281,7 +284,8 @@ SELECT * EXCEPT(rn) FROM ranked WHERE rn <= {cap} ORDER BY po_date_utc DESC"""
 
 
 def _missing_price(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
-    """PO_MISSING_PRICE (Urgent, Procurement) — order_type='Purchase' AND supplier_price IS NULL OR 0."""
+    """PO_MISSING_PRICE (Urgent, Procurement) — order_type='Purchase' AND supplier_price IS NULL OR 0
+    AND supplier_sku_qty > 0."""
     bq = ds._bq
     src = settings.bq_po_table
     lookback = BACKFILL_LOOKBACK_DAYS if backfill else RECEIPT_LOOKBACK_DAYS
@@ -301,6 +305,7 @@ def _missing_price(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
             "order_type": r.order_type, "po_date_utc": str(r.po_date_utc) if r.po_date_utc else None,
             "supplier_name": r.supplier_name, "supplier_sku": r.supplier_sku,
             "supplier_sku_name": r.supplier_sku_name,
+            "supplier_sku_qty": r.supplier_sku_qty,
             "supplier_price": r.supplier_price,   # NULL or 0 — the offending value
             "breached_at": r.po_date_utc.date().isoformat() if r.po_date_utc else None,
         }
@@ -310,7 +315,9 @@ def _missing_price(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
 
 def recheck_price(ds, pairs):
     """Current vendor price for a set of (po, supplier_sku) OPEN PO-09 tickets, so the job can
-    auto-close the ones that now have a price. Returns {(po, supplier_sku): {"missing": bool}}."""
+    auto-close the ones that now have a price (or whose ordered qty dropped to 0 — nothing to cost).
+    'missing' mirrors the finder: some line still has qty > 0 and a NULL/$0 price.
+    Returns {(po, supplier_sku): {"missing": bool, "price": ..., "qty": ...}}."""
     if not pairs:
         return {}
     bq = ds._bq
@@ -321,7 +328,8 @@ def recheck_price(ds, pairs):
     if not keys:
         return {}
     sql = f"""
-    SELECT po, supplier_sku AS sku, MIN(supplier_price) AS price
+    SELECT po, supplier_sku AS sku, MIN(supplier_price) AS price, SUM(supplier_sku_qty) AS qty,
+           COUNTIF(supplier_sku_qty > 0 AND (supplier_price IS NULL OR supplier_price = 0)) > 0 AS missing
     FROM `{po_proj}.{dset}.{po}`
     WHERE order_type = 'Purchase' AND CONCAT(po, '~~', supplier_sku) IN UNNEST(@keys)
     GROUP BY po, sku"""
@@ -329,7 +337,7 @@ def recheck_price(ds, pairs):
                             query_parameters=[bq.ArrayQueryParameter("keys", "STRING", keys)])
     out = {}
     for row in ds.client.query(sql, job_config=cfg).result():
-        out[(row.po, row.sku)] = {"missing": (row.price is None or row.price == 0), "price": row.price}
+        out[(row.po, row.sku)] = {"missing": bool(row.missing), "price": row.price, "qty": row.qty}
     return out
 
 
@@ -1920,7 +1928,7 @@ def doc_sql(rule_id):
             "-- actually needed). One row per (consumable_sku, supplier_sku); auto-closes once resolved.\n",
             _build_missing_uom_conversion_sql(False, lb, cap))
     if rule_id == "PO-09":
-        return _standalone("-- CLOSED Purchase PO lines with a $0/NULL vendor price (can't be costed).\n",
+        return _standalone("-- CLOSED Purchase PO lines with a qty (supplier_sku_qty > 0) but a $0/NULL vendor price (can't be costed).\n",
                            _build_price_sql(False, lb, cap))
     if rule_id == "PO-11":
         return _standalone(

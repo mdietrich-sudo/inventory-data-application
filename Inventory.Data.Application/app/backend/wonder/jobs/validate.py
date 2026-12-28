@@ -183,7 +183,7 @@ def run_validation(db, run_date: str, ds, sink, backfill: bool = False) -> Valid
             res = resolution.missing_price(run_date, snap, cur)
             if res:  # a vendor price has been set
                 _auto_close(db, e, as_of, sink,
-                            "Re-check on run %s: vendor price now populated — auto-closed." % run_date,
+                            "Re-check on run %s: %s — auto-closed." % (run_date, res["summary"].rstrip(".")),
                             resolution=res)
                 autoclosed += 1
 
