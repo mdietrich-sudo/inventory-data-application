@@ -5,6 +5,8 @@ import { apiPost } from "./api";
 
 const COLS: { key: keyof Exception | "currentHolder"; label: string; cls?: string; num?: boolean }[] = [
   { key: "id", label: "Error ID", cls: "mono" },
+  { key: "jiraStatus", label: "Status" },
+  { key: "age", label: "Age (d)", cls: "num", num: true },
   { key: "runDate", label: "Run Date", cls: "mono" },
   { key: "errorType", label: "Error Type" },
   { key: "severity", label: "Severity" },
@@ -14,9 +16,6 @@ const COLS: { key: keyof Exception | "currentHolder"; label: string; cls?: strin
   { key: "team", label: "Routed Team" },
   { key: "primaryOwner", label: "Primary Owner" },
   { key: "currentHolder", label: "Assignee" },
-  { key: "jira", label: "JIRA Key", cls: "mono" },
-  { key: "jiraStatus", label: "JIRA Status" },
-  { key: "age", label: "Age (d)", cls: "num", num: true },
   { key: "recurrence", label: "Recurrence", cls: "num", num: true },
 ];
 
