@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from "react";
 import type { Bootstrap, Drill, Exception } from "./types";
-import { getBootstrap, getRunInfo, getMe, apiPost } from "./api";
-import type { Me } from "./api";
+import { getBootstrap, getRunInfo, getMe, apiPost, AccessDeniedError } from "./api";
+import type { Me, RunResult } from "./api";
 import { metrics, expectedRunDate, runDayLabel } from "./lib";
 import { Dashboard } from "./Dashboard";
 import { Workbench } from "./Workbench";
@@ -9,7 +9,6 @@ import { Closed } from "./Closed";
 import { Drawer } from "./Drawer";
 import { Sla } from "./Sla";
 import { Admin } from "./Admin";
-import { AdminGate } from "./AdminGate";
 
 type View = "dashboard" | "workbench" | "closed" | "sla" | "admin";
 const VIEWS: View[] = ["dashboard", "workbench", "closed", "sla", "admin"];
@@ -22,7 +21,6 @@ const RUN_STEPS = [
   "Creating & updating Jira tickets…",
   "Auto-closing resolved exceptions…",
 ];
-type RunResult = { ran: string; scanned: number; seen: number; new: number; autoClosed: number };
 type RunStatus =
   | { phase: "running"; step: number }
   | { phase: "done"; result: RunResult }
@@ -46,28 +44,28 @@ export function App() {
   const [drill, setDrill] = useState<Drill>(null);
   const [openPk, setOpenPk] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  // Signed-in user for the top bar. With Easy Auth (Okta) on, sign-in is the real access boundary,
-  // so the soft Admin password gate below is skipped.
+  // Signed-in user + RBAC role from /api/me (VIEWER_EMAILS, ADMIN_EMAILS, Okta groups; admin in local dev).
   const [me, setMe] = useState<Me | null>(null);
-  const [meChecked, setMeChecked] = useState(false);   // don't flash the gate before we know
+  const [meChecked, setMeChecked] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   useEffect(() => {
-    getMe().then(setMe).catch(() => { /* top bar just stays blank */ }).finally(() => setMeChecked(true));
+    getMe().then(setMe).catch((e) => {
+      if (e instanceof AccessDeniedError) setAccessDenied(true);
+      /* other failures: top bar just stays blank */
+    }).finally(() => setMeChecked(true));
   }, []);
-  // Without sign-in, Admin is behind a soft password gate (not a security boundary). Unlock persists
-  // for the browser session so the user isn't re-prompted every time they revisit the tab.
-  const [gateUnlocked, setAdminUnlocked] = useState<boolean>(() => {
-    try { return sessionStorage.getItem("admin_unlocked") === "1"; } catch { return false; }
-  });
-  const adminUnlocked = gateUnlocked || me?.authMode === "easyauth";
-  const unlockAdmin = useCallback(() => {
-    try { sessionStorage.setItem("admin_unlocked", "1"); } catch { /* private mode — session-only */ }
-    setAdminUnlocked(true);
-  }, []);
+  const isAdmin = Boolean(me?.isAdmin || me?.roles?.includes("admin"));
+  useEffect(() => {
+    if (meChecked && view === "admin" && !isAdmin) setView("dashboard");
+  }, [meChecked, view, isAdmin, setView]);
 
   const load = useCallback(async () => {
     try { setData(await getBootstrap()); } catch (e) { setErr(String(e)); }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!meChecked || accessDenied) return;
+    load();
+  }, [load, meChecked, accessDenied]);
 
   // Daily-batch auto-refresh. The nightly run (the scheduler Function App → /api/run) rolls the
   // data forward; poll the cheap run date and, when it advances past what we're showing, swap the
@@ -144,10 +142,30 @@ export function App() {
         ? { phase: "running", step: Math.min(s.step + 1, RUN_STEPS.length - 1) } : s);
     }, 1400);
     try {
-      const result = (await apiPost("/run")) as RunResult;
+      const started = await apiPost("/run");
+      if (started && typeof started.ran === "string") {
+        clearInterval(stepper);
+        await load();
+        setRunStatus({ phase: "done", result: started as RunResult });
+        return;
+      }
+      // Async 202 Accepted: poll /api/runinfo until the background run finishes.
+      let info = await getRunInfo();
+      const deadline = Date.now() + 25 * 60 * 1000;
+      while (info.running && Date.now() < deadline) {
+        await new Promise((res) => setTimeout(res, 2500));
+        info = await getRunInfo();
+      }
       clearInterval(stepper);
-      await load();
-      setRunStatus({ phase: "done", result });
+      if (info.lastError) {
+        setRunStatus({ phase: "error", message: info.lastError });
+      } else if (info.lastResult) {
+        await load();
+        setRunStatus({ phase: "done", result: info.lastResult });
+      } else {
+        await load();
+        setRunStatus({ phase: "error", message: "Validation run is still in progress; check back shortly." });
+      }
     } catch (e) {
       clearInterval(stepper);
       setRunStatus({ phase: "error", message: String(e) });
@@ -168,6 +186,7 @@ export function App() {
     return () => document.removeEventListener("keydown", h);
   }, []);
 
+  if (accessDenied) return <div style={{ padding: 24 }}>Access denied. Your account is not in an Inventory Data App viewer or admin role.</div>;
   if (err) return <div style={{ padding: 24, color: "var(--crit)" }}>Failed to load: {err}<br />Is the backend running on :8000?</div>;
   if (!data) return <div style={{ padding: 24, color: "var(--text-faint)" }}>Loading console…</div>;
 
@@ -211,7 +230,7 @@ export function App() {
         </div>
         {/* Admin sits apart from the day-to-day views, just above the signed-in user (bottom-left). */}
         <div className="nav-foot">
-          <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />
+          {isAdmin && <NavItem active={view === "admin"} onClick={() => goTo("admin")} icon="⚙" label="Rule & Routing Admin" />}
           {me && (
             <div className="user" title={me.email ?? undefined}>
               <span className="avatar">{initials(me.name)}</span>
@@ -230,12 +249,9 @@ export function App() {
         {view === "workbench" && <Workbench data={data} drill={drill} clearDrill={() => setDrill(null)} onOpen={(e) => setOpenPk(e.pk)} refresh={load} />}
         {view === "closed" && <Closed data={data} onOpen={(e) => setOpenPk(e.pk)} />}
         {view === "sla" && <Sla data={data} drillTo={drillTo} ownerQueue={ownerQueue} openExc={openExc} />}
-        {view === "admin" && adminUnlocked && <Admin data={data} refresh={load} busy={busy} onRun={runValidation} onSync={() => runAction("sync", "/sync")} />}
+        {view === "admin" && isAdmin && <Admin data={data} refresh={load} busy={busy} onRun={runValidation} onSync={() => runAction("sync", "/sync")} />}
       </main>
 
-      {view === "admin" && !adminUnlocked && meChecked && (
-        <AdminGate onUnlock={unlockAdmin} onCancel={() => setView("dashboard")} />
-      )}
 
       {openException && <Drawer data={data} exc={openException} onClose={() => setOpenPk(null)} refresh={load} />}
       {runStatus && (

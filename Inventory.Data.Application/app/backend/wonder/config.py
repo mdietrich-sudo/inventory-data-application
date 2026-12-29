@@ -9,6 +9,12 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+
+def _parse_email_list(raw: Optional[str]) -> set[str]:
+    """Comma-separated emails: trim, lowercase, drop empty entries."""
+    return {e.strip().lower() for e in (raw or "").split(",") if e.strip()}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -143,9 +149,18 @@ class Settings(BaseSettings):
     # "easyauth": read the user from Easy Auth's X-MS-CLIENT-PRINCIPAL* headers. Only turn this on
     #             once Easy Auth is enabled. Easy Auth strips those headers from incoming requests,
     #             but without it anyone could send them and act as someone else.
+    app_env: str = "local"  # "local" | "dev" | "qa" | "prod" (non-local requires AUTH_MODE=easyauth)
     auth_mode: str = "none"
     dev_user_name: str = "Mike Dietrich"
     dev_user_email: Optional[str] = None
+    # Okta RBAC groups (read from Easy Auth X-MS-CLIENT-PRINCIPAL groups claims) + email fallback
+    # so admins can be gated immediately even before Okta's groups claim is added (ETSD-36695).
+    okta_admin_group: str = "wonder-inventory-admin"
+    okta_viewer_group: str = "wonder-inventory-viewer"
+    admin_emails: str = ""  # comma-separated, case-insensitive
+    # Temporary testing override. Listed emails resolve strictly to viewer, even if the user is in
+    # the Okta admin group or in ADMIN_EMAILS. Same format: comma-separated, case-insensitive.
+    viewer_emails: str = ""
     # Shared secret for the nightly trigger (the Azure Function). It calls /api/scheduled/run and
     # /api/scheduled/runinfo, which are excluded from Easy Auth (the Function can't sign in to Okta)
     # and require this value in the X-Run-Secret header instead. Unset = those endpoints refuse (403).
@@ -158,6 +173,24 @@ class Settings(BaseSettings):
     scheduler_hour: int = 0     # America/Los_Angeles — 00:15 PST = just after the data day closes
     scheduler_minute: int = 15
     scheduler_catchup_on_start: bool = True  # if the latest run is behind yesterday, run once at startup
+
+
+    def parsed_admin_emails(self) -> set[str]:
+        return _parse_email_list(self.admin_emails)
+
+    def parsed_viewer_emails(self) -> set[str]:
+        return _parse_email_list(self.viewer_emails)
+
+    def is_local_env(self) -> bool:
+        return (self.app_env or "").strip().lower() in ("", "local", "test")
+
+    def validate_runtime_security(self) -> None:
+        """Fail fast if a deployed environment (dev/qa/prod) is configured with AUTH_MODE!=easyauth."""
+        if not self.is_local_env() and (self.auth_mode or "").strip().lower() != "easyauth":
+            raise RuntimeError(
+                f"APP_ENV={self.app_env!r} requires AUTH_MODE='easyauth' "
+                f"(got {self.auth_mode!r}); refusing to fall back to unauthenticated mode outside local dev."
+            )
 
 
 settings = Settings()

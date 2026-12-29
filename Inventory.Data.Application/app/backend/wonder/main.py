@@ -22,6 +22,17 @@ app = FastAPI(
     version="0.1.0",
     telemetry={"tracing": False, "metrics": False, "logs": False},
 )
+
+
+@app.middleware("http")
+async def _enforce_console_access(request, call_next):
+    from .api.identity import enforce_console_access
+    denied = enforce_console_access(request)
+    if denied is not None:
+        return denied
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.cors_origins] if settings.cors_origins != "*" else ["*"],
@@ -31,6 +42,7 @@ app.add_middleware(
 
 @app.on_event("startup")
 def _startup():
+    settings.validate_runtime_security()
     init_db()
     # Self-heal the config tables: insert any rules / routing / thresholds defined in code but not yet
     # in the DB (preserves existing Admin edits). Best-effort — never block startup on it.

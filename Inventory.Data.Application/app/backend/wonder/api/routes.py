@@ -6,7 +6,10 @@ from typing import List, Optional
 
 import re
 
+import threading
+import uuid
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
@@ -19,7 +22,7 @@ from ..jobs import run_validation
 from .. import waste_cache
 from ..status_map import APP_TO_JIRA, CLOSED_STATES as CLOSED_AT_STATES
 from .contract import build_bootstrap, latest_run_date
-from .identity import CurrentUser, current_user, require_run_trigger_secret
+from .identity import CurrentUser, current_user, require_admin, require_run_trigger_secret
 
 router = APIRouter(prefix="/api")
 
@@ -143,34 +146,101 @@ def bootstrap(db=Depends(get_db)):
     return data
 
 
-@router.get("/runinfo")
-def runinfo(db=Depends(get_db)):
-    """Cheap poll target: just the latest run date (the app's 'as-of' day). The console polls
-    this and offers a refresh when it advances past the data it's currently showing."""
-    return {"runDate": latest_run_date(db)}
-
-
-@router.post("/run", dependencies=[Depends(current_user)])   # signed-in users only, when sign-in is on
-def run(body: Optional[RunBody] = None, db=Depends(get_db)):
-    return _run(body, db)
+_RUN_LOCK = threading.Lock()
+_RUN_STATE = {
+    "running": False,
+    "runId": None,
+    "requestedDate": None,
+    "startedAt": None,
+    "finishedAt": None,
+    "lastResult": None,
+    "lastError": None,
+}
 
 
 def _run(body: Optional[RunBody], db):
     from ..jobs.daily import run_daily
-    try:
-        run = run_daily(db, body.run_date if body else None)
-    except RuntimeError as e:
-        raise HTTPException(400, str(e))
+    run = run_daily(db, body.run_date if body else None)
     return {"ran": run.run_date, "scanned": run.rows_scanned, "seen": run.error_count,
             "new": run.new_count, "autoClosed": run.autoclosed_count}
+
+
+def _execute_background_run(run_id: str, body: Optional[RunBody]) -> None:
+    db = SessionLocal()
+    try:
+        result = _run(body, db)
+        with _RUN_LOCK:
+            _RUN_STATE["lastResult"] = result
+            _RUN_STATE["lastError"] = None
+    except Exception as exc:
+        with _RUN_LOCK:
+            _RUN_STATE["lastError"] = str(exc)
+    finally:
+        db.close()
+        with _RUN_LOCK:
+            if _RUN_STATE["runId"] == run_id:
+                _RUN_STATE["running"] = False
+                _RUN_STATE["finishedAt"] = _now()
+
+
+def _trigger_async_run(body: Optional[RunBody]) -> JSONResponse:
+    """Start a validation run in the background (202 Accepted) so heavy ~15m runs don't hit
+    Azure App Service's 230s HTTP timeout. Concurrency-guarded so two runs cannot overlap."""
+    with _RUN_LOCK:
+        if _RUN_STATE["running"]:
+            return JSONResponse(
+                status_code=202,
+                content={
+                    "status": "running",
+                    "runId": _RUN_STATE["runId"],
+                    "startedAt": _RUN_STATE["startedAt"],
+                },
+            )
+        run_id = uuid.uuid4().hex[:12]
+        started_at = _now()
+        _RUN_STATE.update({
+            "running": True,
+            "runId": run_id,
+            "requestedDate": body.run_date if body else None,
+            "startedAt": started_at,
+            "finishedAt": None,
+            "lastError": None,
+        })
+    t = threading.Thread(target=_execute_background_run, args=(run_id, body), daemon=True)
+    t.start()
+    return JSONResponse(
+        status_code=202,
+        content={"status": "accepted", "runId": run_id, "startedAt": started_at},
+    )
+
+
+@router.get("/runinfo")
+def runinfo(db=Depends(get_db)):
+    """Cheap poll target: latest run date plus async run status for the console & scheduler."""
+    with _RUN_LOCK:
+        state = dict(_RUN_STATE)
+    return {
+        "runDate": latest_run_date(db),
+        "running": state["running"],
+        "runId": state["runId"],
+        "startedAt": state["startedAt"],
+        "finishedAt": state["finishedAt"],
+        "lastResult": state["lastResult"],
+        "lastError": state["lastError"],
+    }
+
+
+@router.post("/run", dependencies=[Depends(require_admin)])   # admin role required
+def run(body: Optional[RunBody] = None):
+    return _trigger_async_run(body)
 
 
 # The nightly trigger's own copies of /run and /runinfo. Easy Auth excludes these two paths, because
 # the Function can't sign in to Okta, so they take the shared X-Run-Secret header instead. The
 # console keeps using /run and /runinfo behind sign-in. (GO-LIVE-AZURE.md §6.5)
 @router.post("/scheduled/run", dependencies=[Depends(require_run_trigger_secret)])
-def scheduled_run(body: Optional[RunBody] = None, db=Depends(get_db)):
-    return _run(body, db)
+def scheduled_run(body: Optional[RunBody] = None):
+    return _trigger_async_run(body)
 
 
 @router.get("/scheduled/runinfo", dependencies=[Depends(require_run_trigger_secret)])
@@ -179,7 +249,7 @@ def scheduled_runinfo(db=Depends(get_db)):
 
 
 @router.patch("/rules/{rule_id}")
-def patch_rule(rule_id: str, body: RulePatch, db=Depends(get_db)):
+def patch_rule(rule_id: str, body: RulePatch, db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Persist editable Rule fields. `enabled` is the meaningful runtime control (the next validation
     run honors it); `severity`/`name` are metadata. The query LOGIC is code-owned (bq_finder.py) — the
     rule's `expression` is documentation and is not edited here."""
@@ -196,14 +266,14 @@ def patch_rule(rule_id: str, body: RulePatch, db=Depends(get_db)):
         r.name = body.name.strip()
     after = {"enabled": r.enabled, "severity": r.severity, "name": r.name}
     if before != after:
-        db.add(AuditLog(actor="admin", action="edit_rule", entity="rule", entity_id=rule_id,
+        db.add(AuditLog(actor=user.actor, action="edit_rule", entity="rule", entity_id=rule_id,
                         before=before, after=after, at=_now()))
         db.commit()
     return {"id": r.id, "enabled": r.enabled, "severity": r.severity, "name": r.name}
 
 
 @router.put("/thresholds")
-def update_thresholds(body: ThresholdsBody, db=Depends(get_db)):
+def update_thresholds(body: ThresholdsBody, db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Edit the High/Urgent $ bands for the banded daily rules (Daily Waste / Daily Adjustments).
     Writes the facility_threshold table + an audit log; the next validation run / bootstrap picks
     up the new values via reference's live bands."""
@@ -221,7 +291,7 @@ def update_thresholds(body: ThresholdsBody, db=Depends(get_db)):
             row.high, row.urgent = b.high, b.urgent
         else:
             db.add(FacilityThreshold(error_type=b.errorType, facility_type=ft, high=b.high, urgent=b.urgent))
-        db.add(AuditLog(actor="admin", action="edit_threshold", entity="facility_threshold",
+        db.add(AuditLog(actor=user.actor, action="edit_threshold", entity="facility_threshold",
                         entity_id="%s/%s" % (b.errorType, ft), before=before, after=after, at=_now()))
         changed += 1
     db.commit()
@@ -230,7 +300,7 @@ def update_thresholds(body: ThresholdsBody, db=Depends(get_db)):
 
 
 @router.put("/waste-combos")
-def update_waste_combos(body: WasteCombosBody, db=Depends(get_db)):
+def update_waste_combos(body: WasteCombosBody, db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Replace the editable Daily-Waste action allowlist (waste_action_combo) with the full set the
     Admin UI submits: insert new (l1_action, l2_action) pairs, drop removed ones, update toggled
     enabled flags. Writes an audit log and refreshes reference's live allowlist so the next run /
@@ -258,7 +328,7 @@ def update_waste_combos(body: WasteCombosBody, db=Depends(get_db)):
             db.delete(row)
             removed += 1
     if added or removed or updated:
-        db.add(AuditLog(actor="admin", action="edit_waste_combos", entity="waste_action_combo",
+        db.add(AuditLog(actor=user.actor, action="edit_waste_combos", entity="waste_action_combo",
                         entity_id="WASTE_DAILY_FACILITY",
                         before={"count": len(existing)},
                         after={"count": len(desired), "added": added, "removed": removed, "updated": updated},
@@ -271,14 +341,14 @@ def update_waste_combos(body: WasteCombosBody, db=Depends(get_db)):
 
 
 @router.put("/retention")
-def update_retention(body: RetentionBody, db=Depends(get_db), user: CurrentUser = Depends(current_user)):
+def update_retention(body: RetentionBody, db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Set how many days closed / auto-closed tickets are kept before the daily run purges them
     (0 = keep forever). Persists to app_setting + an audit log."""
     from .. import retention
     before = retention.get_retention_days(db)
     after = retention.set_retention_days(db, body.days)
     if before != after:
-        db.add(AuditLog(actor=user.name, action="edit_retention", entity="app_setting",
+        db.add(AuditLog(actor=user.actor, action="edit_retention", entity="app_setting",
                         entity_id=retention.RETENTION_KEY, before={"days": before},
                         after={"days": after}, at=_now()))
     db.commit()
@@ -286,7 +356,7 @@ def update_retention(body: RetentionBody, db=Depends(get_db), user: CurrentUser 
 
 
 @router.post("/retention/purge")
-def purge_retention(db=Depends(get_db)):
+def purge_retention(db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Manually purge closed tickets older than the configured retention window (local-only)."""
     from .. import retention
     days = retention.get_retention_days(db)
@@ -295,7 +365,7 @@ def purge_retention(db=Depends(get_db)):
 
 
 @router.put("/xfer-aging")
-def update_xfer_aging(body: XferAgingBody, db=Depends(get_db)):
+def update_xfer_aging(body: XferAgingBody, db=Depends(get_db), user: CurrentUser = Depends(require_admin)):
     """Set the XFER-04 (no pick activity) / XFER-07 (picked but not received) day-thresholds.
     Persists to app_setting + an audit log; the next validation run / bootstrap picks up the new
     values via reference's live thresholds (thresholds.refresh)."""
@@ -304,14 +374,14 @@ def update_xfer_aging(body: XferAgingBody, db=Depends(get_db)):
     after = {"noPickDays": xfer_aging.set_no_pick_days(db, body.noPickDays),
              "notReceivedDays": xfer_aging.set_not_received_days(db, body.notReceivedDays)}
     if before != after:
-        db.add(AuditLog(actor="admin", action="edit_xfer_aging", entity="app_setting",
+        db.add(AuditLog(actor=user.actor, action="edit_xfer_aging", entity="app_setting",
                         entity_id="xfer_aging", before=before, after=after, at=_now()))
     db.commit()
     _thresholds.refresh(db)
     return after
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=[Depends(require_admin)])
 def sync(db=Depends(get_db)):
     """Pull status / assignee / resolution changes made directly in Jira back into the app."""
     from ..jobs.sync_jira import sync_from_jira

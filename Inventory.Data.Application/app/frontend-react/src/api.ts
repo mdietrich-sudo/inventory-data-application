@@ -8,20 +8,46 @@ export async function getBootstrap(): Promise<Bootstrap> {
   return r.json();
 }
 
-export type Me = { name: string; email: string | null; authMode: "none" | "easyauth" };
+export type Me = {
+  name: string;
+  email: string | null;
+  authMode: "none" | "easyauth";
+  roles: string[];
+  groups?: string[];
+  isAdmin: boolean;
+};
+
+export type RunResult = { ran: string; scanned: number; seen: number; new: number; autoClosed: number };
+export type RunInfo = {
+  runDate: string;
+  running?: boolean;
+  runId?: string | null;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  lastResult?: RunResult | null;
+  lastError?: string | null;
+};
 
 // The signed-in user (Okta via App Service Easy Auth). A 401 means the Easy Auth session has
 // lapsed, so send the browser back through the login and return here.
+export class AccessDeniedError extends Error {
+  constructor() {
+    super("me failed: 403");
+    this.name = "AccessDeniedError";
+  }
+}
+
 export async function getMe(): Promise<Me> {
   const r = await fetch(`${API}/me`);
   if (r.status === 401) {
     location.href = "/.auth/login/okta?post_login_redirect_uri=" + encodeURIComponent(location.pathname + location.hash);
   }
+  if (r.status === 403) throw new AccessDeniedError();
   if (!r.ok) throw new Error(`me failed: ${r.status}`);
   return r.json();
 }
 
-export async function getRunInfo(): Promise<{ runDate: string }> {
+export async function getRunInfo(): Promise<RunInfo> {
   const r = await fetch(`${API}/runinfo`);
   if (!r.ok) throw new Error(`runinfo failed: ${r.status}`);
   return r.json();
