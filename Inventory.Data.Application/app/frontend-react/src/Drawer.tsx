@@ -1,15 +1,9 @@
 import { useEffect, useState, Fragment } from "react";
 import type { Bootstrap, Exception } from "./types";
-import { fmtNum, humanizeKey } from "./lib";
+import { fmtNum, humanizeKey, visibleSnapKeys } from "./lib";
 import { getBreakdown, getTransferBreakdown, jiraUrl, apiPost } from "./api";
 import { sevPill, statusPill } from "./Workbench";
 
-const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "resolution"]);
-// We identify items by WSKU now, not Consumable SKU. The consumable SKU stays in the snapshot (the
-// auto-close rechecks key on it) but is hidden — except on the rules where the consumable SKU IS the
-// thing to fix (the ERP cost ITEMID / the catalog's product SKU), and on older snapshots captured
-// before the WSKU was added (so they still show some SKU).
-const CONSUMABLE_SKU_KEYED = new Set(["WASTE_SKU_NO_COST", "CONSUMABLE_ZERO_COST", "PO_MISSING_UOM_CONVERSION"]);
 const STATUS_OPTS = ["Open", "In Progress", "In Review", "Resolved"];
 
 function fmtVal(v: any, unit?: string): string {
@@ -58,8 +52,7 @@ export function Drawer({ data, exc, onClose, refresh }: {
   // When a ticket auto-closed, its resolution says what each flagged field WAS and is NOW. Fields
   // that appear in the snapshot are shown in place (old value struck through → new value); any
   // others stay in the Correction applied table.
-  const hideConsumable = "wonder_sku" in snap && !CONSUMABLE_SKU_KEYED.has(exc.errorType);
-  const snapKeys = Object.keys(snap).filter((k) => !SNAP_HIDE.has(k) && !(k === "consumable_sku" && hideConsumable));
+  const snapKeys = visibleSnapKeys(exc);
   const fixes: Record<string, any> = {};
   for (const f of snap.resolution?.fields || []) fixes[f.label] = f;
   const otherFixes = (snap.resolution?.fields || []).filter((f: any) => !snapKeys.includes(f.label));

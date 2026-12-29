@@ -1,7 +1,8 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import type { Bootstrap, Drill, Exception } from "./types";
-import { SEVRANK, statusClass, labelFor } from "./lib";
+import { SEVRANK, statusClass, labelFor, humanizeKey, visibleSnapKeys } from "./lib";
 import { apiPost } from "./api";
+import { downloadXlsx, type Cell, type Sheet } from "./xlsx";
 
 const COLS: { key: keyof Exception | "currentHolder"; label: string; cls?: string; num?: boolean }[] = [
   { key: "id", label: "Error ID", cls: "mono" },
@@ -21,6 +22,44 @@ const COLS: { key: keyof Exception | "currentHolder"; label: string; cls?: strin
 
 export const sevPill = (s: string) => <span className={"pill sev sev-" + s}><span className={"sev-dot " + s} />{s}</span>;
 export const statusPill = (s: string) => <span className={"status " + statusClass(s)}>{s}</span>;
+
+// Excel export of selected exceptions: one sheet per error type, one row per exception — the
+// identifying columns below, then every snapshot field the drawer shows (the drawer's key/value
+// table, transposed). Numbers stay numeric; a NULL in the source data stays a visible "NULL".
+const EXPORT_COLS: { label: string; get: (e: Exception) => Cell }[] = [
+  { label: "Error ID", get: (e) => e.id },
+  { label: "Date Detected", get: (e) => e.detectedOn || e.created },
+  { label: "Age (d)", get: (e) => e.age },
+  { label: "Facility", get: (e) => e.facility },
+  { label: "System", get: (e) => e.system },
+];
+const UNIT_OF: Record<string, string> = { ordered_qty: "ordered_uom", received_qty: "received_uom", waste_qty: "consumable_uom" };
+
+function exportCell(k: string, v: any, snap: Record<string, any>): Cell {
+  if (v === null) return null;
+  if (v === undefined) return undefined;
+  if (typeof v === "number") return UNIT_OF[k] && snap[UNIT_OF[k]] ? `${v} ${snap[UNIT_OF[k]]}` : v;
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+export function exportExceptions(list: Exception[], errorTypes: Bootstrap["errorTypes"], today: string) {
+  const byType = new Map<string, Exception[]>();
+  for (const e of list) byType.set(e.errorType, [...(byType.get(e.errorType) || []), e]);
+  const fixed = new Set(EXPORT_COLS.map((c) => c.label.toLowerCase()));
+  const sheets: Sheet[] = [...byType].map(([type, items]) => {
+    const keys: string[] = [];
+    for (const e of items) for (const k of visibleSnapKeys(e)) if (!keys.includes(k) && !fixed.has(humanizeKey(k).toLowerCase())) keys.push(k);
+    return {
+      name: labelFor(errorTypes, type),
+      header: [...EXPORT_COLS.map((c) => c.label), ...keys.map(humanizeKey)],
+      rows: items.map((e) => [...EXPORT_COLS.map((c) => c.get(e)), ...keys.map((k) => exportCell(k, (e.snapshot || {})[k], e.snapshot || {}))]),
+    };
+  });
+  const title = sheets.length === 1 ? sheets[0].name : "Exceptions";
+  downloadXlsx(`${title.replace(/[\\/:*?"<>|]/g, " ")} - ${today}.xlsx`, sheets);
+}
 
 const uniq = (exc: Exception[], key: keyof Exception) =>
   Array.from(new Set(exc.map((e) => e[key]).filter(Boolean) as string[])).sort();
@@ -77,6 +116,12 @@ export function Workbench({ data, drill, clearDrill, onOpen, refresh }: {
   const allChecked = rows.length > 0 && rows.every((r) => sel.has(r.pk));
   const toggleAll = () => setSel(allChecked ? new Set() : new Set(rows.map((r) => r.pk)));
   const selected = exc.filter((e) => sel.has(e.pk));
+  // Export in the order the grid shows them; anything selected but now filtered out goes last.
+  const exportSelected = () => {
+    const order = new Map(rows.map((r, i) => [r.pk, i]));
+    const list = [...selected].sort((a, b) => (order.get(a.pk) ?? 1e9) - (order.get(b.pk) ?? 1e9));
+    exportExceptions(list, data.errorTypes, data.meta.today);
+  };
 
   const bulkReassign = async () => {
     if (!selected.length) return;
@@ -130,6 +175,7 @@ export function Workbench({ data, drill, clearDrill, onOpen, refresh }: {
           <button className="btn sm" onClick={bulkReassign}>Reassign…</button>
           <button className="btn sm" onClick={bulkComment}>Bulk comment…</button>
           <button className="btn sm" onClick={bulkResolve}>Mark resolved</button>
+          <button className="btn sm" onClick={exportSelected} title="Download the selected exceptions as an Excel file, one sheet per error type">Export to Excel</button>
           <span className="spacer" />
           <button className="btn ghost sm" onClick={() => setSel(new Set())}>Clear selection</button>
         </div>

@@ -86,3 +86,17 @@ export function expectedRunDate(now: Date = new Date()): string {
 // The day the run happened (runDate is the data day it covers, the day before): "Dec 28".
 export const runDayLabel = (runDate: string) =>
   new Date(addDays(runDate, 1) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "resolution"]);
+// We identify items by WSKU now, not Consumable SKU. The consumable SKU stays in the snapshot (the
+// auto-close rechecks key on it) but is hidden — except on the rules where the consumable SKU IS the
+// thing to fix (the ERP cost ITEMID / the catalog's product SKU), and on older snapshots captured
+// before the WSKU was added (so they still show some SKU).
+const CONSUMABLE_SKU_KEYED = new Set(["WASTE_SKU_NO_COST", "CONSUMABLE_ZERO_COST", "PO_MISSING_UOM_CONVERSION"]);
+
+// The snapshot fields the drawer shows for an exception, in snapshot order (also the export's columns).
+export function visibleSnapKeys(exc: Exception): string[] {
+  const snap = exc.snapshot || {};
+  const hideConsumable = "wonder_sku" in snap && !CONSUMABLE_SKU_KEYED.has(exc.errorType);
+  return Object.keys(snap).filter((k) => !SNAP_HIDE.has(k) && !(k === "consumable_sku" && hideConsumable));
+}
