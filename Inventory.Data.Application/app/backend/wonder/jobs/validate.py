@@ -43,6 +43,20 @@ def _auto_close(db, e, as_of, sink, note, resolution=None):
     sink.close(e, note)
 
 
+def _with_wsku_qty(snap: dict, cur: dict) -> dict:
+    """Fill the WSKU quantity + UoM into a PO-01 snapshot captured before those fields existed,
+    right after item_name so the drawer and export show them in the same place as new tickets.
+    Returns a new dict (reassigning data_snapshot is what marks the JSON column dirty)."""
+    out = {}
+    for k, v in snap.items():
+        out[k] = v
+        if k == "item_name":
+            out["wsku_quantity_change"], out["wsku_uom"] = cur.get("wsku_quantity_change"), cur.get("wsku_uom")
+    if "wsku_quantity_change" not in out:
+        out["wsku_quantity_change"], out["wsku_uom"] = cur.get("wsku_quantity_change"), cur.get("wsku_uom")
+    return out
+
+
 def run_validation(db, run_date: str, ds, sink, backfill: bool = False,
                    rule_ids: Optional[Set[str]] = None) -> ValidationRun:
     """One validation run. `rule_ids` limits it to those rules: finding AND the auto-close re-check
@@ -258,6 +272,8 @@ def run_validation(db, run_date: str, ds, sink, backfill: bool = False,
         lcurrent = recheck_null_po_ledger(ds, lids) if lids else {}
         for e in nullpo_led_errs:
             cur = lcurrent.get(str((e.data_snapshot or {}).get("ledger_id")))
+            if cur and "wsku_quantity_change" not in (e.data_snapshot or {}):
+                e.data_snapshot = _with_wsku_qty(e.data_snapshot or {}, cur)
             res = resolution.po_number_set(run_date, e.data_snapshot or {}, "ref_order_id",
                                            "PO number now populated on the ledger row.", cur)
             if res:

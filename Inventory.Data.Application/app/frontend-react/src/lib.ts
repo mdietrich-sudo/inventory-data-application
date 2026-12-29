@@ -30,7 +30,7 @@ const KEY_ACRONYMS: Record<string, string> = {
   po: "PO", sku: "SKU", uom: "UoM", ims: "IMS", id: "ID", utc: "UTC", pct: "%",
 };
 // Whole keys whose display name isn't just their words Title Cased.
-const KEY_LABELS: Record<string, string> = { wonder_sku: "WSKU" };
+const KEY_LABELS: Record<string, string> = { wonder_sku: "WSKU", wsku_quantity_change: "WSKU Quantity" };
 
 export function humanizeKey(k: string): string {
   if (KEY_LABELS[k]) return KEY_LABELS[k];
@@ -87,7 +87,7 @@ export function expectedRunDate(now: Date = new Date()): string {
 export const runDayLabel = (runDate: string) =>
   new Date(addDays(runDate, 1) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "resolution"]);
+const SNAP_HIDE = new Set(["tolerance_pct", "uom_match", "status", "ordered_uom", "received_uom", "breached_at", "first_receipt", "last_receipt", "consumable_uom", "wsku_uom", "resolution"]);
 // We identify items by WSKU now, not Consumable SKU. The consumable SKU stays in the snapshot (the
 // auto-close rechecks key on it) but is hidden — except on the rules where the consumable SKU IS the
 // thing to fix (the ERP cost ITEMID / the catalog's product SKU), and on older snapshots captured

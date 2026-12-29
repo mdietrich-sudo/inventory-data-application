@@ -16,6 +16,7 @@ function snapValue(k: string, val: any, snap: Record<string, any>): { text: stri
   let out: any = val;
   if (k === "ordered_qty" && snap.ordered_uom) out = fmtNum(val) + " " + snap.ordered_uom;
   else if (k === "received_qty" && snap.received_uom) out = fmtNum(val) + " " + snap.received_uom;
+  else if (k === "wsku_quantity_change" && val != null) out = fmtNum(val) + (snap.wsku_uom ? " " + snap.wsku_uom : "");
   else if (k === "waste_qty") out = fmtNum(val) + (snap.consumable_uom ? " " + snap.consumable_uom : "");
   else if (k === "over_by_pct" && val != null) out = fmtNum(val) + "%";
   else if (k === "supplier_price") out = val == null ? null : "$" + Number(val).toFixed(2);

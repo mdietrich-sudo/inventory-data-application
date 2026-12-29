@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from "react";
 import type { Bootstrap, Drill, Exception } from "./types";
-import { SEVRANK, statusClass, labelFor, humanizeKey, visibleSnapKeys } from "./lib";
+import { SEVRANK, statusClass, labelFor, humanizeKey, visibleSnapKeys, fmtNum } from "./lib";
 import { apiPost } from "./api";
 import { downloadXlsx, type Cell, type Sheet } from "./xlsx";
 
@@ -33,12 +33,12 @@ const EXPORT_COLS: { label: string; get: (e: Exception) => Cell }[] = [
   { label: "Facility", get: (e) => e.facility },
   { label: "System", get: (e) => e.system },
 ];
-const UNIT_OF: Record<string, string> = { ordered_qty: "ordered_uom", received_qty: "received_uom", waste_qty: "consumable_uom" };
+const UNIT_OF: Record<string, string> = { ordered_qty: "ordered_uom", received_qty: "received_uom", waste_qty: "consumable_uom", wsku_quantity_change: "wsku_uom" };
 
 function exportCell(k: string, v: any, snap: Record<string, any>): Cell {
   if (v === null) return null;
   if (v === undefined) return undefined;
-  if (typeof v === "number") return UNIT_OF[k] && snap[UNIT_OF[k]] ? `${v} ${snap[UNIT_OF[k]]}` : v;
+  if (typeof v === "number") return UNIT_OF[k] && snap[UNIT_OF[k]] ? `${fmtNum(v)} ${snap[UNIT_OF[k]]}` : v;   // same text as the drawer
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (typeof v === "object") return JSON.stringify(v);
   return String(v);

@@ -156,6 +156,14 @@ def _d(v):
     return str(v) if v else None
 
 
+def _num(v):
+    """A BigQuery number as a JSON-safe int/float (NUMERIC comes back as Decimal); None stays None."""
+    if v is None:
+        return None
+    f = float(v)
+    return int(f) if f.is_integer() else f
+
+
 def _pct(frac):
     return round(frac * 100, 1) if frac is not None else None
 
@@ -646,6 +654,7 @@ def _build_null_po_ledger_sql(backfill: bool, lookback: int, cap: int) -> str:
          ANY_VALUE(system_of_origin) AS system, ANY_VALUE(consumable_sku) AS consumable_sku,
          ANY_VALUE(wonder_sku) AS wonder_sku, ANY_VALUE(item_name) AS item_name, ANY_VALUE(l1_action) AS l1_action,
          ANY_VALUE(l2_action) AS l2_action, ANY_VALUE(ref_order_type) AS ref_order_type,
+         ANY_VALUE(wsku_quantity_change) AS wsku_quantity_change, ANY_VALUE(wsku_uom) AS wsku_uom,
          MIN(datetime_utc) AS datetime_utc
   FROM `{proj}.{dset}.{led}`
   WHERE (l2_action = 'PO Receipt' OR (l2_action = 'Received' AND system_of_origin = 'Pantry'))
@@ -670,6 +679,8 @@ def _null_po_ledger(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
         snap = {
             "ledger_id": r.id, "ref_order_type": r.ref_order_type, "ref_order_id": None,
             "wonder_sku": getattr(r, "wonder_sku", None), "consumable_sku": r.consumable_sku, "item_name": r.item_name,
+            # received quantity in WSKU units; the drawer shows it with its UoM ("550 lb")
+            "wsku_quantity_change": _num(r.wsku_quantity_change), "wsku_uom": r.wsku_uom,
             "facility": r.facility or "—", "system": r.system or "—",
             "movement": ("%s / %s" % (r.l1_action, r.l2_action)) if r.l1_action else None,
             "datetime_utc": str(r.datetime_utc) if r.datetime_utc else None,
@@ -682,18 +693,21 @@ def _null_po_ledger(ds, run_date, backfill=False) -> Tuple[List[Finding], int]:
 def recheck_null_po_ledger(ds, ids):
     """Whether each open PO-01 ticket's ledger row still has a null/blank PO number — close once
     a PO number has been populated on that row. Also returns that PO number ("po"), for the
-    ticket's correction record."""
+    ticket's correction record, and the row's WSKU quantity + UoM (to fill in on older tickets
+    whose snapshot predates those fields)."""
     if not ids:
         return {}
     bq = ds._bq
     proj, dset = settings.gcp_project, settings.bq_dataset
     led = settings.bq_ledger_table
     sql = f"""SELECT CAST(id AS STRING) AS id, MAX(IF(ref_order_id IS NULL OR TRIM(ref_order_id) = '', 1, 0)) AS still_null,
-           MAX(NULLIF(TRIM(ref_order_id), '')) AS po_now
+           MAX(NULLIF(TRIM(ref_order_id), '')) AS po_now,
+           ANY_VALUE(wsku_quantity_change) AS wsku_quantity_change, ANY_VALUE(wsku_uom) AS wsku_uom
     FROM `{proj}.{dset}.{led}` WHERE CAST(id AS STRING) IN UNNEST(@ids) GROUP BY id"""
     cfg = bq.QueryJobConfig(maximum_bytes_billed=int(MAX_GB * 1024 ** 3),
                             query_parameters=[bq.ArrayQueryParameter("ids", "STRING", [str(i) for i in ids])])
-    return {r.id: {"missing": bool(r.still_null), "po": r.po_now}
+    return {r.id: {"missing": bool(r.still_null), "po": r.po_now,
+                   "wsku_quantity_change": _num(r.wsku_quantity_change), "wsku_uom": r.wsku_uom}
             for r in ds.client.query(sql, job_config=cfg).result()}
 
 
