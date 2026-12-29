@@ -57,7 +57,11 @@ def over_receipt(run_date, snap, cur):
 def missing_price(run_date, snap, cur):
     if not cur or cur.get("missing"):
         return None
-    if not cur.get("price"):  # still unpriced, but nothing ordered any more — nothing to cost
+    price = cur.get("price")
+    if (price is None or price <= 0.01) and cur.get("cancelled"):  # still unpriced, but the PO is dead
+        return _res(run_date, "PO cancelled — no vendor price needed.",
+                    [_field("po_status", snap.get("po_status"), "CANCELLED")])
+    if price is None or price <= 0.01:  # still unpriced (NULL/$0/$0.01), but orders nothing — nothing to cost
         return _res(run_date, "PO line orders no quantity (supplier_sku_qty = 0) — no vendor price needed.",
                     [_field("supplier_sku_qty", snap.get("supplier_sku_qty"), cur.get("qty"))])
     return _res(run_date, "Vendor price populated on the PO line.",

@@ -354,7 +354,7 @@ ERROR_TYPES = [
     {"type": "NEGATIVE_ON_HAND", "rule": "On-hand >= 0", "ruleType": "RANGE",
      "owner": "SC Product (IMS)", "desc": "Cumulative on-hand quantity went negative for an item / location."},
     {"type": "PO_MISSING_PRICE", "rule": "Vendor SKU price present", "ruleType": "NOT_NULL",
-     "owner": "Procurement", "desc": "Purchase PO line orders a quantity (supplier_sku_qty > 0) but has a $0.00 or NULL vendor (supplier) price — the receipt can't be costed into the GL until a price is set. A NULL/$0 price on a 0-qty line is not an exception."},
+     "owner": "Procurement", "desc": "Purchase PO line (any status except cancelled) orders a quantity (supplier_sku_qty > 0) but has a NULL, $0.00 or $0.01 (placeholder) vendor (supplier) price — the receipt can't be costed into the GL until a price is set. An unpriced 0-qty line is not an exception."},
     {"type": "PO_NO_RECEIPT_OVERDUE", "rule": "Open PO received or cancelled within X days of expected", "ruleType": "AGING",
      "owner": "Procurement", "desc": "An OPEN Purchase PO has nothing received against any of its lines and is more than X days past its expected receipt date, yet Supply Chain hasn't cancelled or closed it (framework PO-07). The PO is in limbo — either the goods are late and need chasing, or the order is dead and should be cancelled. One ticket per PO; the X-day grace is configurable (default 2). Auto-closes once a receipt is booked or the PO is cancelled/closed."},
     {"type": "PO_PARTIAL_NOT_CLOSED", "rule": "Partially-received PO closed within Y days of expected", "ruleType": "AGING",
@@ -433,7 +433,7 @@ ERROR_TYPE_PLAIN = {
     "PO_UOM_MISMATCH": "The unit of measure on the purchase order (say, cases) doesn't match the unit it was received in (say, eaches), so ordered vs received can't be compared until the units are lined up.",
     "TRANSFER_WAREHOUSE_IMBALANCE": "What shipped out of the transfer warehouse doesn't equal what was received, so stock is stuck in limbo between locations.",
     "NEGATIVE_ON_HAND": "Our records say there's less than zero of an item on hand — physically impossible, so a transaction is missing or wrong.",
-    "PO_MISSING_PRICE": "A purchase-order line orders a quantity but has no vendor price (it's blank or $0), so the receipt can't be costed into the books.",
+    "PO_MISSING_PRICE": "A purchase-order line orders a quantity but has no real vendor price (it's blank, $0 or a $0.01 placeholder), so the receipt can't be costed into the books.",
     "PO_NO_RECEIPT_OVERDUE": "A purchase order is past its expected delivery date, nothing has been received against it, and nobody has cancelled it — so it's sitting in limbo and needs to be chased or cancelled.",
     "PO_PARTIAL_NOT_CLOSED": "A purchase order got some but not all of what was ordered, it's past its expected date, and it hasn't been closed — so the leftover balance is stuck: either the rest still needs to arrive or the order should be closed out.",
     "CORRECTION_MISSING_REF": "A correction was posted to the inventory ledger but it doesn't say which original transaction it's fixing — so there's no way to trace the correction back to what went wrong.",
@@ -851,8 +851,9 @@ RULES = [
         "-- Purchase PO lines that order a qty but have no usable vendor (supplier) price — receipts can't be costed.\n"
         "SELECT po, supplier_sku, consumable_sku, supplier_name, status, supplier_sku_qty, supplier_price, po_date_utc\n"
         "FROM `wonder-dw-prod-brd.inventory.int_ledger_purchase_orders`\n"
-        "WHERE order_type = 'Purchase' AND (supplier_price IS NULL OR supplier_price = 0)\n"
-        "  AND supplier_sku_qty > 0"
+        "WHERE order_type = 'Purchase' AND (supplier_price IS NULL OR supplier_price <= 0.01)  -- $0.01 = placeholder\n"
+        "  AND supplier_sku_qty > 0\n"
+        "  AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'CANCELED', 'VOIDED')"
      ), "enabled": True},
     {"id": "PO-06", "name": "Purchased item has a Consumable <> Vendor SKU unit conversion", "primitive": "REFERENTIAL",
      "error_type": "PO_MISSING_UOM_CONVERSION", "target_table": "int_ledger_purchase_orders",

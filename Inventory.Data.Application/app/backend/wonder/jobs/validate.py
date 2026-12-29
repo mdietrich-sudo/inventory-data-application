@@ -3,7 +3,7 @@ ticket -> auto-close on non-reproduction. Idempotent: re-running the same run_da
 creates no duplicate tickets and leaves counts stable.
 """
 import hashlib
-from typing import Dict
+from typing import Dict, Optional, Set
 
 from sqlalchemy import select
 
@@ -43,13 +43,18 @@ def _auto_close(db, e, as_of, sink, note, resolution=None):
     sink.close(e, note)
 
 
-def run_validation(db, run_date: str, ds, sink, backfill: bool = False) -> ValidationRun:
+def run_validation(db, run_date: str, ds, sink, backfill: bool = False,
+                   rule_ids: Optional[Set[str]] = None) -> ValidationRun:
+    """One validation run. `rule_ids` limits it to those rules: finding AND the auto-close re-check
+    (used by `python -m wonder.backfill_rule` to seed one rule's backlog into a live DB)."""
     as_of = _ts(run_date)
     run = ValidationRun(run_date=run_date, started_at=as_of, status="running")
     db.add(run)
     db.flush()
 
     rules = list(db.scalars(select(Rule).where(Rule.enabled.is_(True))))
+    if rule_ids is not None:
+        rules = [r for r in rules if r.id in rule_ids]
     routing: Dict[str, RoutingMap] = {r.error_type: r for r in db.scalars(select(RoutingMap))}
     from .. import thresholds
     thresholds.refresh(db)   # load the (Admin-editable) facility threshold bands for this run

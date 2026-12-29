@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     # Only scan the last N days of ledger events (recency window; keeps the initial run small).
     po_correction_missing_ref_lookback_days: int = 7
 
+    # PO-09: how far back (days of PO date) the one-time BACKFILL sweeps for the existing backlog
+    # (seed.py, or `python -m wonder.backfill_rule PO-09` on a live DB). The nightly run only looks at
+    # POs dated the run-date, like the other rules, and re-checks open tickets for a fix.
+    # 120 days covers the known Roncadin $0 POs (Sep 2026).
+    po_missing_price_lookback_days: int = 120
+
     # PO-06: a purchased Wonder-family item whose Consumable SKU <> Vendor SKU can't be resolved to a
     # unit conversion in the supply-chain catalog (no catalog record, or the PO's vendor SKU isn't
     # linked). Daily flags items purchased on the run-date; only meaningful when units differ (a

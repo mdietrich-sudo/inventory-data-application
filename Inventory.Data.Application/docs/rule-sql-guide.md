@@ -1220,9 +1220,10 @@ date the PO still hasn't been closed — Procurement needs to receive the balanc
 
 ## PO-09 · PO Missing Price
 
-> **In one sentence:** find **closed** purchase-order lines (dated yesterday) that **order a quantity**
-> but have **no vendor price** — blank or $0 — so the receipt against them can't be costed into the books.
-> A blank/$0 price on a line that orders 0 is **not** an exception (nothing to cost).
+> **In one sentence:** find purchase-order lines (any status except cancelled, dated yesterday) that
+> **order a quantity**
+> but have **no real vendor price** — blank, $0 or a $0.01 placeholder — so the receipt against them can't be costed into the books.
+> An unpriced line that orders 0 is **not** an exception (nothing to cost).
 
 ### At a glance
 
@@ -1236,7 +1237,7 @@ date the PO still hasn't been closed — Procurement needs to receive the balanc
 | **Jira** | Project **WIQ** · Component **Vendor Pricing** |
 | **Source table** | PO Table (`int_ledger_purchase_orders`) |
 | **Jonny Signoff** | 2026-07-15 |
-| **Live status** | 🟢 **Live — runs daily.** Flagged **0** on yesterday's data; it fires whenever a closed PO line dated that day is missing its vendor price. |
+| **Live status** | 🟢 **Live — runs daily.** Nightly: POs dated yesterday, plus a re-check of every open PO-09 ticket. The backlog is seeded **once** with a 120-day sweep (`po_missing_price_lookback_days`; `python -m wonder.backfill_rule PO-09`). As of 2026-12-28 that sweep finds **207 lines on 69 POs** (incl. Roncadin PO 69617 / 70069 / 71790 / 71791). |
 
 ### The SQL
 
@@ -1255,14 +1256,15 @@ SELECT
   po_date_utc
 FROM `wonder-dw-prod-brd.inventory.int_ledger_purchase_orders`
 WHERE order_type = 'Purchase'
-  AND (supplier_price IS NULL OR supplier_price = 0)
+  AND (supplier_price IS NULL OR supplier_price <= 0.01)
   AND supplier_sku_qty > 0
 ```
 
 #### Live finder SQL (what runs daily)
 
 ```sql
--- CLOSED Purchase PO lines with a qty (supplier_sku_qty > 0) but a $0/NULL vendor price (can't be costed).
+-- Purchase PO lines (any status but cancelled) with a qty (supplier_sku_qty > 0) but a NULL/$0/$0.01
+-- vendor price (can't be costed). Nightly: POs dated yesterday (the one-time backfill sweeps 120 days).
 DECLARE run_date DATE DEFAULT DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY);  -- yesterday
 
 WITH flagged AS (
@@ -1279,10 +1281,10 @@ WITH flagged AS (
     MIN(po_date_utc)             AS po_date_utc
   FROM `wonder-dw-prod-brd.inventory.int_ledger_purchase_orders`
   WHERE order_type = 'Purchase'
-    AND (supplier_price IS NULL OR supplier_price = 0)
+    AND (supplier_price IS NULL OR supplier_price <= 0.01)
     AND supplier_sku_qty > 0
     AND supplier_sku IS NOT NULL
-    AND UPPER(status) = 'CLOSED'
+    AND COALESCE(UPPER(status), '') NOT IN ('CANCELLED', 'CANCELED', 'VOIDED')
     AND DATE(po_date_utc) = run_date
   GROUP BY po, supplier_sku
 ),
@@ -1311,17 +1313,20 @@ on the purchase order itself, not comparing it to anything.
 2. **`flagged` — find PO lines with no price.** From the PO Table, keep a line only when **all** of
    these are true:
    - `order_type = 'Purchase'` — it's an actual purchase (not a transfer).
-   - `supplier_price IS NULL OR supplier_price = 0` — **the check**: the vendor price is blank *or*
-     zero. Either way there's no real price to cost the receipt with.
+   - `supplier_price IS NULL OR supplier_price <= 0.01` — **the check**: the vendor price is blank,
+     zero, or the $0.01 placeholder. Any of those means there's no real price to cost the receipt with.
    - `supplier_sku_qty > 0` — **the line actually orders something.** A blank/$0 price on a line that
      orders 0 (or has no quantity) has nothing to cost, so it isn't an exception. Open tickets whose
      line turns out to order 0 auto-close on the next run.
    - `supplier_sku IS NOT NULL` — it's a real vendor line (ignore placeholder rows).
-   - `UPPER(status) = 'CLOSED'` — **only closed POs.** An open PO might still get its price filled in
-     before it's finalized, so flagging it early would be noise; once a PO is *closed* with no price,
-     that's a genuine problem. (`UPPER(…)` just makes the match case-insensitive, so "Closed" and
-     "CLOSED" both count.)
-   - `DATE(po_date_utc) = run_date` — limit to POs dated yesterday (the daily batch).
+   - `status NOT IN ('CANCELLED', 'CANCELED', 'VOIDED')` — **any live PO.** Open POs (PENDING,
+     PLACED, PARTIALLY_RECEIVED) count as well as CLOSED ones: an order placed with no price is
+     already a costing problem. Only a cancelled PO is skipped, since nothing will be received
+     against it. Open tickets whose PO is later cancelled auto-close.
+   - `DATE(po_date_utc) = run_date` — **new POs only** (dated yesterday), like the other rules. The
+     existing backlog is caught **once** by a backfill that sweeps the last 120 days instead
+     (`po_missing_price_lookback_days`). Every nightly run also re-checks each open PO-09 ticket and
+     auto-closes it once the line is priced, orders 0, or the PO is cancelled.
    - `GROUP BY po, supplier_sku` — one row per PO line. `MIN(supplier_price)` is just a way to pull
      the single price value out after grouping.
 
@@ -1334,11 +1339,11 @@ on the purchase order itself, not comparing it to anything.
 
 | Column | Plain meaning | Role in this rule |
 |---|---|---|
-| `supplier_price` | The vendor's price for the line. | **The check** — flag when null or 0. |
+| `supplier_price` | The vendor's price for the line. | **The check** — flag when null, 0 or $0.01. |
 | `supplier_sku_qty` | Quantity ordered, in vendor units. | **Filter** — only lines ordering > 0. |
 | `order_type` | Purchase vs Transfer. | **Filter** — purchases only. |
-| `status` | The PO's lifecycle status. | **Filter** — closed POs only. |
-| `po_date_utc` | The PO's date. | **Filter** — yesterday; also sorts newest-first. |
+| `status` | The PO's lifecycle status. | **Filter** — any status except cancelled/voided. |
+| `po_date_utc` | The PO's date. | **Filter** — yesterday (120 days for the one-time backfill); also sorts newest-first. |
 | `supplier_sku` | The vendor's item number. | Identifies the line; must be present. |
 | `po`, `supplier_name`, `supplier_sku_name` | PO number, vendor, item name. | Triage context on the ticket. |
 
@@ -2150,7 +2155,7 @@ The shape mirrors COST-01, with **one crucial difference in the join** (see belo
 | `consumable_sku` (ledger) | An item active in inventory. | **Join key** to the ERP cost list. |
 | `datetime_utc` (ledger) | When it last moved. | **Filter** — active yesterday; sorts the sample. |
 | `ITEMID` (ERP) | The ERP's item id. | **Join key** — must exist (record present). |
-| `unit_cost` (ERP, derived) | The item's standard cost (PRICE ÷ PRICEUNIT). | **The check** — flag when null or 0. |
+| `unit_cost` (ERP, derived) | The item's standard cost (PRICE ÷ PRICEUNIT). | **The check** — flag when null, 0 or $0.01. |
 | `item_name`, `facility_name` (ledger) | Item name, facility. | Triage context. |
 
 ### Example of a flagged record (from the dashboard)
